@@ -36,6 +36,9 @@ public class BaseUser {
     @JsonIgnore
     private String fcmToken;
     private Long telegramChatId;
+    /** Telegram Mini App orqali kirish uchun Telegram user ID (telegramChatId dan alohida). */
+    @JsonIgnore
+    private Long telegramUserId;
     private Boolean isDefault;
     private Boolean isGuest;
     private LocalDateTime createdAt;

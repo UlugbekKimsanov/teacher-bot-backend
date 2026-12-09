@@ -40,6 +40,20 @@ public interface UserRepository extends ReactiveCrudRepository<BaseUser, Long> {
     @Query("SELECT * FROM users WHERE telegram_chat_id IS NOT NULL")
     Flux<BaseUser> findAllWithTelegramChatId();
 
+    /** Telegram Mini App: initData.user.id bo'yicha bog'langan foydalanuvchi */
+    @Query("SELECT * FROM users WHERE telegram_user_id = :telegramUserId LIMIT 1")
+    Mono<BaseUser> findByTelegramUserId(Long telegramUserId);
+
+    /** Telegram akkauntini boshqa foydalanuvchilardan uzish (bitta Telegram — bitta OAZIS akkaunt) */
+    @Modifying
+    @Query("UPDATE users SET telegram_user_id = NULL WHERE telegram_user_id = :telegramUserId AND id <> :exceptUserId")
+    Mono<Integer> clearTelegramUserIdExcept(Long telegramUserId, Long exceptUserId);
+
+    /** Joriy foydalanuvchiga Telegram user ID ni yozish (faqat shu ustun) */
+    @Modifying
+    @Query("UPDATE users SET telegram_user_id = :telegramUserId WHERE id = :userId")
+    Mono<Integer> setTelegramUserId(Long userId, Long telegramUserId);
+
     /** Statistika uchun — mehmonsiz o'quvchilar soni */
     @Query("SELECT COUNT(*) FROM users WHERE role = 'STUDENT' AND (is_guest IS NULL OR is_guest = false)")
     Mono<Long> countRealStudents();

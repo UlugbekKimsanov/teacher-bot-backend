@@ -44,7 +44,8 @@ public class LandingServiceImpl implements LandingService {
                 .build();
         return leadRepository.save(lead)
                 // Telegram yuborish fon'da — lead javobini bloklamaydi
-                .doOnNext(saved -> telegramBotService.notifySubscribers(newLeadMessage(saved))
+                // Ism/telefon — shaxsiy ma'lumot: faqat Telegram ulangan ADMIN'larga (sotuv xabarlari kabi)
+                .doOnNext(saved -> telegramBotService.notifyAdmins(newLeadMessage(saved))
                         .subscribe(null, e -> log.warn("Lead #{} Telegram xabarida xato: {}",
                                 saved.getId(), e.getMessage())))
                 .map(this::toDto);

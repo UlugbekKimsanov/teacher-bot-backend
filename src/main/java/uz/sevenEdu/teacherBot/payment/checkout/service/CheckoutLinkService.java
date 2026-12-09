@@ -62,6 +62,10 @@ public class CheckoutLinkService {
     private final CheckoutService checkoutService;
     private final BookPaymentAmountService bookPaymentAmountService;
     private final uz.sevenEdu.teacherBot.course.repository.CourseGiftBookRepository courseGiftBookRepository;
+    private final uz.sevenEdu.teacherBot.telegram.TelegramProperties telegramProperties;
+
+    /** returnTo oq ro'yxati: faqat shu qiymat qabul qilinadi (ixtiyoriy URL hech qachon emas). */
+    private static final String RETURN_TO_TELEGRAM = "tg";
 
     /** Lokal sinov muhiti ("mock" profili) — prodda doim false. */
     @org.springframework.beans.factory.annotation.Value("${app.mock-payments.enabled:false}")
@@ -78,6 +82,11 @@ public class CheckoutLinkService {
         if (productId == null) {
             return Mono.error(new BadRequestException("productId majburiy"));
         }
+        String returnTo = request.getReturnTo() == null || request.getReturnTo().isBlank()
+                ? null : request.getReturnTo().trim().toLowerCase(Locale.ROOT);
+        if (returnTo != null && !RETURN_TO_TELEGRAM.equals(returnTo)) {
+            return Mono.error(new BadRequestException("returnTo faqat 'tg' bo'lishi mumkin"));
+        }
 
         Mono<Void> validation = switch (productType) {
             case "book"   -> validateBookPurchase(userId, productId);
@@ -86,7 +95,7 @@ public class CheckoutLinkService {
                     "productType faqat 'course' yoki 'book' bo'lishi mumkin"));
         };
 
-        return validation.then(Mono.defer(() -> saveToken(userId, productType, productId)));
+        return validation.then(Mono.defer(() -> saveToken(userId, productType, productId, returnTo)));
     }
 
     /** Kitob: mavjud, bepul emas, foydalanuvchida faol xarid yozuvi yo'q. */
@@ -126,13 +135,14 @@ public class CheckoutLinkService {
                 .then();
     }
 
-    private Mono<CheckoutLinkDto> saveToken(Long userId, String productType, Long productId) {
+    private Mono<CheckoutLinkDto> saveToken(Long userId, String productType, Long productId, String returnTo) {
         LocalDateTime now = LocalDateTime.now();
         CheckoutToken entity = CheckoutToken.builder()
                 .token(generateToken())
                 .userId(userId)
                 .productType(productType)
                 .productId(productId)
+                .returnTo(returnTo)
                 .createdAt(now)
                 .expiresAt(now.plus(TOKEN_TTL))
                 .build();
@@ -279,15 +289,24 @@ public class CheckoutLinkService {
                 return Mono.error(new BadRequestException(
                         "Kurs uchun nasiya to'lov usuli qo'llab-quvvatlanmaydi"));
             }
-            return checkoutService.createCourseCheckoutUrl(t.getUserId(), t.getProductId(), pm.getCode())
+            return checkoutService.createCourseCheckoutUrl(t.getUserId(), t.getProductId(), pm.getCode(),
+                            returnBaseUrl(t))
                     .map(res -> Map.of("checkoutUrl", res.get("checkoutUrl")));
         }
         // Kitob — MAVJUD checkout logikasi qayta ishlatiladi
-        return checkoutService.createCheckoutUrl(t.getUserId(), t.getProductId(), pm.getCode())
+        return checkoutService.createCheckoutUrl(t.getUserId(), t.getProductId(), pm.getCode(),
+                        returnBaseUrl(t))
                 .map(res -> Map.of("checkoutUrl", res.get("checkoutUrl")));
     }
 
     // ── Yordamchi metodlar ──────────────────────────────────────────
+
+    /** Token Telegram Mini App'dan bo'lsa — konfiguratsiyadagi mini app manzili, aks holda null (oddiy sayt). */
+    private String returnBaseUrl(CheckoutToken t) {
+        if (!RETURN_TO_TELEGRAM.equals(t.getReturnTo())) return null;
+        String url = telegramProperties.getMiniAppUrl();
+        return url == null || url.isBlank() ? null : url.trim();
+    }
 
     /**
      * Token mavjud, hali ishlatilmagan (used_at IS NULL) va muddati o'tmagan

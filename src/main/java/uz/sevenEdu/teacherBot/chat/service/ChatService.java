@@ -42,6 +42,7 @@ public class ChatService {
     private final FileStorageService fileStorageService;
     private final uz.sevenEdu.teacherBot.course.repository.CourseRepository courseRepository;
     private final uz.sevenEdu.teacherBot.course.repository.LanguageRepository languageRepository;
+    private final JitsiService jitsiService;
 
     // ═══════════════════════════════════════════════════════
     // SHAXSIY CHAT (o'quvchi ↔ o'qituvchi)
@@ -234,7 +235,8 @@ public class ChatService {
                 .then(Mono.defer(() -> {
                     String room = "OazisCourse" + courseId + "-"
                             + java.util.UUID.randomUUID().toString().substring(0, 8);
-                    String url = "https://meet.jit.si/" + room;
+                    // JaaS sozlangan bo'lsa 8x8.vc xonasi (ustoz JWT bilan moderator), aks holda meet.jit.si
+                    String url = jitsiService.roomUrl(room);
                     String text = (note != null && !note.isBlank())
                             ? note.trim()
                             : "📹 Video konferensiya e'lon qilindi";
@@ -357,6 +359,17 @@ public class ChatService {
                 .conferenceUrl(m.getConferenceUrl())
                 .conferenceActive(m.getConferenceActive() != null ? m.getConferenceActive() : false)
                 .conferenceStartAt(m.getConferenceStartAt() != null ? m.getConferenceStartAt().toString() : null)
+                .conferenceHostJoined(m.getConferenceHostJoinedAt() != null)
                 .build();
+    }
+
+    /**
+     * Ustoz konferensiyaga kirdi deb belgilaydi (faqat birinchi marta). Yangi belgilangan
+     * bo'lsa yangilangan DTO qaytadi (xonaga tarqatish uchun), avval belgilangan bo'lsa — empty.
+     */
+    public Mono<ChatMessageDto> markConferenceHostJoined(CourseChatMessage m) {
+        if (m.getConferenceHostJoinedAt() != null) return Mono.empty();
+        m.setConferenceHostJoinedAt(LocalDateTime.now());
+        return courseChatMessageRepository.save(m).map(this::toGroupDto);
     }
 }

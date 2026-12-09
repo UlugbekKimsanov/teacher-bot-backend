@@ -11,4 +11,6 @@ import lombok.NoArgsConstructor;
 public class CheckoutLinkRequest {
     private String productType; // 'course' | 'book'
     private Long productId;
+    /** Ixtiyoriy: "tg" — Telegram Mini App'dan (to'lovdan keyin /tg/ ga qaytadi). Boshqa qiymat rad etiladi. */
+    private String returnTo;
 }

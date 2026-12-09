@@ -69,10 +69,22 @@ springdoc:
   api-docs:
     path: /v3/api-docs
 app:
+  # Video konferensiya: JaaS (8x8.vc) — bo'sh bo'lsa ochiq meet.jit.si ishlatiladi
+  jitsi:
+    # Ochiq Jitsi server (birinchi kirgan — moderator). Ustoz doim birinchi kiradi.
+    base-url: ${JITSI_BASE_URL:https://meet.jit.si/}
+    jaas:
+      app-id: ${JAAS_APP_ID:}
+      key-id: ${JAAS_KEY_ID:}
+      private-key: ${JAAS_PRIVATE_KEY:}
+      private-key-path: ${JAAS_PRIVATE_KEY_PATH:}
   jwt:
     secret: 7EDUTeacherBotSecretKeyForJWTTokenGeneration2024VeryLongSecretKey
   storage:
     base-path: ./storage
+  # Dars videolari uchun muddatli havolalar (nginx secure_link). Bo'sh bo'lsa — o'chiq.
+  video-link:
+    secret: ${VIDEO_LINK_SECRET:}
   media:
     # Video davomiyligini avtomatik aniqlash uchun ffprobe. Topilmasa aniqlash
     # o'tkazib yuboriladi (yuklash xato bermaydi) — brauzerdagi qiymat qoladi.
@@ -128,3 +140,5 @@ telegram:
   bot-token: ${TELEGRAM_BOT_TOKEN:}
   bot-username: ${TELEGRAM_BOT_USERNAME:}
   polling-enabled: ${TELEGRAM_BOT_POLLING_ENABLED:true}
+  # Telegram Mini App (WebApp) manzili — bot menyu tugmasi va to'lovdan qaytish sahifasi
+  mini-app-url: ${TELEGRAM_MINI_APP_URL:https://oazisedu.uz/tg/}

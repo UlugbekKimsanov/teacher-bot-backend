@@ -30,4 +30,5 @@ public class CheckoutToken {
     private LocalDateTime expiresAt;
     private LocalDateTime usedAt;   // to'lov muvaffaqiyatida belgilanadi
     private LocalDateTime sessionIssuedAt; // saytda shu token bilan login sessiyasi ochilgan vaqt (bir marta)
+    private String returnTo;        // null — oddiy sayt, "tg" — Telegram Mini App (to'lovdan keyin qaytish)
 }

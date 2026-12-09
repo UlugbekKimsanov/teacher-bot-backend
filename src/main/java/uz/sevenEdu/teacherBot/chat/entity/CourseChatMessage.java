@@ -26,5 +26,6 @@ public class CourseChatMessage {
     private String conferenceUrl;
     private Boolean conferenceActive;
     private LocalDateTime conferenceStartAt;
+    private LocalDateTime conferenceHostJoinedAt; // ustoz kirgan vaqt (null — hali kirmagan)
     private LocalDateTime createdAt;
 }

@@ -31,6 +31,15 @@ public class CheckoutService {
     private final PaymeProperties paymeProperties;
 
     public Mono<Map<String, String>> createCheckoutUrl(Long userId, Long bookId, String paymentMethod) {
+        return createCheckoutUrl(userId, bookId, paymentMethod, null);
+    }
+
+    /**
+     * returnBaseUrl — to'lovdan keyin qaytiladigan sahifa (null bo'lsa oddiy sayt).
+     * FAQAT server tomonidan tanlangan (oq ro'yxat) qiymat beriladi, foydalanuvchi URL'i emas.
+     */
+    public Mono<Map<String, String>> createCheckoutUrl(Long userId, Long bookId, String paymentMethod,
+                                                      String returnBaseUrl) {
         String merchantTransId = "book_" + userId + "_" + bookId;
 
         return booksRepository.findById(bookId)
@@ -43,7 +52,7 @@ public class CheckoutService {
                             && book.getDeliveryPrice() != null) {
                         priceSum += book.getDeliveryPrice();
                     }
-                    return buildResult(merchantTransId, paymentMethod, priceSum);
+                    return buildResult(merchantTransId, paymentMethod, priceSum, returnBaseUrl);
                 });
     }
 
@@ -53,23 +62,30 @@ public class CheckoutService {
      * DIQQAT: summa CoursePaymentAmountService dagi hisob bilan AYNAN bir xil.
      */
     public Mono<Map<String, String>> createCourseCheckoutUrl(Long userId, Long courseId, String paymentMethod) {
+        return createCourseCheckoutUrl(userId, courseId, paymentMethod, null);
+    }
+
+    /** returnBaseUrl — createCheckoutUrl dagi kabi (null — oddiy sayt). */
+    public Mono<Map<String, String>> createCourseCheckoutUrl(Long userId, Long courseId, String paymentMethod,
+                                                            String returnBaseUrl) {
         String merchantTransId = "course_" + userId + "_" + courseId;
 
         return courseRepository.findById(courseId)
                 .switchIfEmpty(Mono.error(new NotFoundException("Kurs topilmadi")))
                 .map(course -> {
                     int priceSum = course.getPrice() != null ? course.getPrice() : 0;
-                    return buildResult(merchantTransId, paymentMethod, priceSum);
+                    return buildResult(merchantTransId, paymentMethod, priceSum, returnBaseUrl);
                 });
     }
 
     /** Usulga mos provayder URL'ini qurib, natija xaritasini qaytaradi. */
-    private Map<String, String> buildResult(String merchantTransId, String paymentMethod, int priceSum) {
+    private Map<String, String> buildResult(String merchantTransId, String paymentMethod, int priceSum,
+                                            String returnBaseUrl) {
         long priceTiyin = priceSum * 100L;
 
         String checkoutUrl = switch (paymentMethod.toLowerCase()) {
-            case "click" -> buildClickUrl(merchantTransId, priceSum);
-            case "payme" -> buildPaymeUrl(merchantTransId, priceTiyin);
+            case "click" -> buildClickUrl(merchantTransId, priceSum, returnBaseUrl);
+            case "payme" -> buildPaymeUrl(merchantTransId, priceTiyin, returnBaseUrl);
             case "paynet" -> buildPaynetUrl(merchantTransId, priceSum);
             case "uzum nasiya", "uzumnasiya" -> buildUzumNasiyaUrl(merchantTransId, priceSum);
             case "alif nasiya", "alifnasiya" -> buildAlifNasiyaUrl(merchantTransId, priceSum);
@@ -86,13 +102,13 @@ public class CheckoutService {
      * Click checkout URL
      * https://my.click.uz/services/pay?service_id=X&merchant_id=X&amount=X&transaction_param=X
      */
-    private String buildClickUrl(String merchantTransId, int amountSum) {
+    private String buildClickUrl(String merchantTransId, int amountSum, String returnBaseUrl) {
         return "https://my.click.uz/services/pay"
                 + "?service_id=" + clickProperties.getServiceId()
                 + "&merchant_id=" + clickProperties.getMerchantId()
                 + "&amount=" + amountSum
                 + "&transaction_param=" + encode(merchantTransId)
-                + "&return_url=" + encode(returnUrl(merchantTransId));
+                + "&return_url=" + encode(returnUrl(merchantTransId, returnBaseUrl));
     }
 
     /**
@@ -100,10 +116,16 @@ public class CheckoutService {
      * landing "To'lov qabul qilindi" oynasini va (telefonda) mobil ilovaga
      * qaytaruvchi deep-link tugmasini ko'rsatadi.
      */
-    private String returnUrl(String merchantTransId) {
+    private String returnUrl(String merchantTransId, String returnBaseUrl) {
         String[] parts = merchantTransId.split("_");
-        if (parts.length != 3) return "https://oazisedu.uz";
-        return "https://oazisedu.uz/?paid=" + parts[0] + "_" + parts[2];
+        if (returnBaseUrl == null || returnBaseUrl.isBlank()) {
+            if (parts.length != 3) return "https://oazisedu.uz";
+            return "https://oazisedu.uz/?paid=" + parts[0] + "_" + parts[2];
+        }
+        // Telegram Mini App: https://oazisedu.uz/tg/?paid=course_5
+        if (parts.length != 3) return returnBaseUrl;
+        return returnBaseUrl + (returnBaseUrl.contains("?") ? "&" : "?")
+                + "paid=" + parts[0] + "_" + parts[2];
     }
 
     /**
@@ -111,12 +133,12 @@ public class CheckoutService {
      * https://checkout.paycom.uz/{base64_params}
      * params: m={merchantId};ac.order_id={merchantTransId};a={amount_tiyin}
      */
-    private String buildPaymeUrl(String merchantTransId, long amountTiyin) {
+    private String buildPaymeUrl(String merchantTransId, long amountTiyin, String returnBaseUrl) {
         // c — to'lovdan keyin qaytariladigan sahifa (Payme checkout parametri)
         String params = "m=" + paymeProperties.getMerchantId()
                 + ";ac.order_id=" + merchantTransId
                 + ";a=" + amountTiyin
-                + ";c=" + returnUrl(merchantTransId);
+                + ";c=" + returnUrl(merchantTransId, returnBaseUrl);
         String encoded = Base64.getEncoder().encodeToString(params.getBytes(StandardCharsets.UTF_8));
         return "https://checkout.paycom.uz/" + encoded;
     }

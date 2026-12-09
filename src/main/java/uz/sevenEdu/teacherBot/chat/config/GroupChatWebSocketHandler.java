@@ -162,7 +162,8 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
         }
     }
 
-    private void broadcastToRoom(Long courseId, ChatMessageDto msg) {
+    /** Kurs guruh chatidagi barcha ulangan foydalanuvchilarga xabar yuboradi. */
+    public void broadcastToRoom(Long courseId, ChatMessageDto msg) {
         List<Sinks.Many<ChatMessageDto>> sinks = roomSinks.get(courseId);
         if (sinks != null) {
             for (Sinks.Many<ChatMessageDto> sink : sinks) {

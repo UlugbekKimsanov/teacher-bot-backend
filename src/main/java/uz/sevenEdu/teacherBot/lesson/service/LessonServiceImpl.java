@@ -37,6 +37,7 @@ public class LessonServiceImpl implements LessonService {
     private final UserCourseRepository userCourseRepository;
     private final AudiobookRepository audiobookRepository;
     private final FileStorageService fileStorageService;
+    private final uz.sevenEdu.teacherBot.common.service.VideoLinkSigner videoLinkSigner;
     private final uz.sevenEdu.teacherBot.rating.repository.PointsRepository pointsRepository;
     private final uz.sevenEdu.teacherBot.rating.service.AchievementService achievementService;
     private final uz.sevenEdu.teacherBot.chat.repository.CourseTeacherRepository courseTeacherRepository;
@@ -159,7 +160,8 @@ public class LessonServiceImpl implements LessonService {
                             .title(lesson.getName())
                             .description(lesson.getDescription())
                             .coverImage(fileStorageService.toPublicUrl(lesson.getCoverImage()))
-                            .videoUrl(fileStorageService.toPublicUrl(lesson.getVideoUrl()))
+                            // Video havolasi muddatli imzo bilan (nginx secure_link); tashqi URL o'zgarmaydi
+                            .videoUrl(videoLinkSigner.sign(fileStorageService.toPublicUrl(lesson.getVideoUrl())))
                             .videoUrlLow(files.lowUrl())
                             .videoSize(files.videoSize())
                             .videoLowSize(files.lowSize())
@@ -450,7 +452,7 @@ public class LessonServiceImpl implements LessonService {
         Long lowSize = null;
         if (Lesson.LOW_READY.equals(lesson.getVideoLowStatus()) && lesson.getVideoUrlLow() != null) {
             lowSize = fileStorageService.storedFileSize(lesson.getVideoUrlLow());
-            if (lowSize != null) lowUrl = fileStorageService.toPublicUrl(lesson.getVideoUrlLow());
+            if (lowSize != null) lowUrl = videoLinkSigner.sign(fileStorageService.toPublicUrl(lesson.getVideoUrlLow()));
         }
         return new VideoFiles(videoSize, lowUrl, lowSize);
     }

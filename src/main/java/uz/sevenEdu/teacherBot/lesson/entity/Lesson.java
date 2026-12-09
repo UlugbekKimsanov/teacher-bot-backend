@@ -1,7 +1,9 @@
 package uz.sevenEdu.teacherBot.lesson.entity;
 
 import lombok.*;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.Transient;
 import org.springframework.data.relational.core.mapping.Table;
 
 @Data
@@ -30,6 +32,16 @@ public class Lesson {
     private String videoLowStatus;
     /** FAILED bo'lsa — qisqa xato matni. */
     private String videoLowError;
+
+    // Hisoblangan maydonlar (DB ustuni emas) — admin panelda videoni o'ynatish uchun
+    // imzolangan ommaviy URL'lar. Faqat o'qish uchun: PUT/POST body'dan qabul qilinmaydi,
+    // videoUrl/videoUrlLow esa nisbiy yo'l bo'lib qoladi (forma ularni qayta yuboradi).
+    @Transient
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String videoPlayUrl;
+    @Transient
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String videoLowPlayUrl;
 
     // Tejamkor variant holatlari (video_low_status ustuni qiymatlari)
     public static final String LOW_PENDING = "PENDING";

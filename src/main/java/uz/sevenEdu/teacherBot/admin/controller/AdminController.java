@@ -56,6 +56,7 @@ public class AdminController {
     private final CourseTeacherRepository courseTeacherRepository;
     private final UserCourseRepository userCourseRepository;
     private final FileStorageService fileStorageService;
+    private final uz.sevenEdu.teacherBot.common.service.VideoLinkSigner videoLinkSigner;
     private final uz.sevenEdu.teacherBot.common.service.MediaProbeService mediaProbeService;
     private final uz.sevenEdu.teacherBot.lesson.service.VideoTranscodeService videoTranscodeService;
     private final NewsRepository newsRepository;
@@ -935,7 +936,7 @@ public class AdminController {
     @GetMapping("/courses/{courseId}/lessons")
     public Mono<ApiResponse<List<Lesson>>> getLessons(Authentication auth, @PathVariable Long courseId) {
         return requireAdmin(auth).then(
-            lessonRepository.findByCourseIdOrderByOrderIndex(courseId).collectList().map(ApiResponse::ok)
+            lessonRepository.findByCourseIdOrderByOrderIndex(courseId).map(this::withPlayUrls).collectList().map(ApiResponse::ok)
         );
     }
 
@@ -967,6 +968,7 @@ public class AdminController {
                     .doOnNext(saved -> {
                         if (Lesson.isLocalVideo(saved.getVideoUrl())) videoTranscodeService.enqueue(saved.getId());
                     })
+                    .map(this::withPlayUrls)
                     .map(ApiResponse::ok);
         }));
     }
@@ -1009,6 +1011,7 @@ public class AdminController {
                                 if (enqueue) videoTranscodeService.enqueue(saved.getId());
                             });
                 })
+                .map(this::withPlayUrls)
                 .map(ApiResponse::ok)
         );
     }
@@ -1039,6 +1042,7 @@ public class AdminController {
                                 .flatMap(saved -> deleteUnreferencedLessonFiles(pathsOf(oldLow)).thenReturn(saved))
                                 .doOnNext(saved -> videoTranscodeService.enqueue(saved.getId()));
                     }))
+                .map(this::withPlayUrls)
                 .map(ApiResponse::ok)
         );
     }
@@ -1061,6 +1065,7 @@ public class AdminController {
                             .then(lessonRepository.findById(id));
                 })
                 .doOnNext(saved -> videoTranscodeService.enqueue(saved.getId()))
+                .map(this::withPlayUrls)
                 .map(ApiResponse::ok)
         );
     }
@@ -1077,6 +1082,7 @@ public class AdminController {
                         lesson.setCoverImage(path);
                         return lessonRepository.save(lesson);
                     }))
+                .map(this::withPlayUrls)
                 .map(ApiResponse::ok)
         );
     }
@@ -1105,6 +1111,7 @@ public class AdminController {
                     return lessonRepository.save(lesson)
                             .flatMap(saved -> fileStorageService.deleteStoredFiles(pathsOf(old)).thenReturn(saved));
                 })
+                .map(this::withPlayUrls)
                 .map(ApiResponse::ok)
         );
     }
@@ -1659,6 +1666,16 @@ public class AdminController {
                 .collectList()
                 .flatMap(fileStorageService::deleteStoredFiles)
                 .onErrorResume(e -> Mono.empty());
+    }
+
+    /**
+     * Admin javobi uchun o'ynatish URL'larini to'ldiradi (imzoli ommaviy URL, nginx secure_link).
+     * videoUrl/videoUrlLow o'zgartirilmaydi — ular nisbiy yo'l, forma ularni PUT'da qayta yuboradi.
+     */
+    private Lesson withPlayUrls(Lesson lesson) {
+        lesson.setVideoPlayUrl(videoLinkSigner.sign(fileStorageService.toPublicUrl(lesson.getVideoUrl())));
+        lesson.setVideoLowPlayUrl(videoLinkSigner.sign(fileStorageService.toPublicUrl(lesson.getVideoUrlLow())));
+        return lesson;
     }
 
     /**

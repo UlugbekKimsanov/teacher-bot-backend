@@ -11,4 +11,6 @@ public class TelegramProperties {
     private String botToken;
     private String botUsername;
     private boolean pollingEnabled = true;
+    /** Telegram Mini App (WebApp) manzili — bot tugmalari va to'lovdan qaytish uchun. */
+    private String miniAppUrl = "https://oazisedu.uz/tg/";
 }

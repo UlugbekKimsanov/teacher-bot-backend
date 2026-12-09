@@ -16,6 +16,7 @@ import reactor.util.retry.Retry;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import uz.sevenEdu.teacherBot.settings.event.IntegrationSettingsChangedEvent;
 import uz.sevenEdu.teacherBot.settings.service.IntegrationSettingsService;
@@ -65,6 +66,10 @@ public class TelegramBotRunner {
 
         String token = settings.botToken();
 
+        // Chat menyu tugmasi — Mini App (bir marta; xato faqat logga yoziladi, polling'ga ta'sir qilmaydi)
+        setMenuButton(token).subscribe(null, error -> log.warn("Telegram menyu tugmasini o'rnatib bo'lmadi ({})",
+                error.getClass().getSimpleName()));
+
         polling = deleteWebhook(token)
                 .thenMany(Flux.defer(() -> pollOnce(token)).repeat())
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(2))
@@ -81,6 +86,19 @@ public class TelegramBotRunner {
                 .uri("/bot{token}/deleteWebhook?drop_pending_updates=false", token)
                 .retrieve()
                 .bodyToMono(JsonNode.class)
+                .then();
+    }
+
+    private Mono<Void> setMenuButton(String token) {
+        return client().post()
+                .uri("/bot{token}/setChatMenuButton", token)
+                .bodyValue(Map.of("menu_button", Map.of(
+                        "type", "web_app",
+                        "text", "OAZIS",
+                        "web_app", Map.of("url", botService.miniAppUrl()))))
+                .retrieve()
+                .bodyToMono(JsonNode.class)
+                .timeout(Duration.ofSeconds(15))
                 .then();
     }
 

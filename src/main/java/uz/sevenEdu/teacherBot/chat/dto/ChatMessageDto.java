@@ -26,4 +26,5 @@ public class ChatMessageDto {
     private String conferenceUrl;
     private Boolean conferenceActive;
     private String conferenceStartAt;
+    private Boolean conferenceHostJoined; // ustoz kirdimi — o'quvchi tugmasi shunga qarab ochiladi
 }
