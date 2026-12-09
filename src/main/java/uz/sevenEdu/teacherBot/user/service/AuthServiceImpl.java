@@ -171,6 +171,11 @@ public class AuthServiceImpl implements AuthService {
                         : Mono.just(toAuthResponse(user, false)));
     }
 
+    @Override
+    public AuthResponse authResponseFor(BaseUser user, boolean isMobile) {
+        return toAuthResponse(user, isMobile);
+    }
+
     private AuthResponse toAuthResponse(BaseUser user, boolean isMobile) {
         String token = jwtUtil.generateToken(user.getId(), user.getPhone(), user.getRole(), isMobile);
         return AuthResponse.builder()

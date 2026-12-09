@@ -14,4 +14,7 @@ public interface AuthService {
 
     /** Mavjud (mehmon bo'lmagan) foydalanuvchi uchun web sessiya tokeni — checkout-havola orqali kirishda. */
     Mono<AuthResponse> issueWebSession(Long userId);
+
+    /** Tasdiqlangan foydalanuvchi uchun AuthResponse (JWT) — Telegram OTP kabi boshqa kirish usullari uchun. */
+    AuthResponse authResponseFor(uz.sevenEdu.teacherBot.user.entity.BaseUser user, boolean isMobile);
 }

@@ -12,6 +12,7 @@ import uz.sevenEdu.teacherBot.common.exception.ForbiddenException;
 import uz.sevenEdu.teacherBot.common.exception.UnauthorizedException;
 import uz.sevenEdu.teacherBot.common.response.ApiResponse;
 import uz.sevenEdu.teacherBot.common.util.GuestUtil;
+import uz.sevenEdu.teacherBot.telegram.auth.TelegramAuthService;
 import uz.sevenEdu.teacherBot.user.dto.AuthResponse;
 import uz.sevenEdu.teacherBot.user.enums.UserRole;
 import uz.sevenEdu.teacherBot.user.repository.UserRepository;
@@ -31,6 +32,7 @@ public class TelegramWebAppController {
     private final TelegramInitDataValidator initDataValidator;
     private final UserRepository userRepository;
     private final AuthService authService;
+    private final TelegramAuthService telegramAuthService;
 
     public record InitDataRequest(String initData) {}
 
@@ -40,8 +42,17 @@ public class TelegramWebAppController {
         }
     }
 
-    /** linked=false bo'lsa auth=null (JSON'da "auth": null bo'lib keladi). */
-    public record TelegramAuthResult(boolean linked, AuthResponse auth, TelegramUserDto telegramUser) {}
+    /**
+     * linked=false bo'lsa auth=null (JSON'da "auth": null bo'lib keladi).
+     * phoneVerified=true — foydalanuvchi botga o'z raqamini ulashgan, lekin akkaunt yo'q:
+     * Mini App faqat ism/familiyani so'rab, registrationToken bilan /auth/telegram/register'ni chaqiradi.
+     */
+    public record TelegramAuthResult(boolean linked, AuthResponse auth, TelegramUserDto telegramUser,
+                                     boolean phoneVerified, String phone, String registrationToken) {
+        TelegramAuthResult(boolean linked, AuthResponse auth, TelegramUserDto telegramUser) {
+            this(linked, auth, telegramUser, false, null, null);
+        }
+    }
 
     @PostMapping("/api/v1/auth/telegram-webapp")
     public Mono<ApiResponse<TelegramAuthResult>> login(@RequestBody(required = false) InitDataRequest request) {
@@ -58,6 +69,13 @@ public class TelegramWebAppController {
                             // issueWebSession — boshqa web loginlar bilan bir xil AuthResponse
                             .flatMap(user -> authService.issueWebSession(user.getId()))
                             .map(auth -> new TelegramAuthResult(true, auth, dto))
+                            // Bog'lanmagan: botga ulashilgan kontakt (tg_contact) bo'lsa — raqam bo'yicha
+                            .switchIfEmpty(Mono.defer(() -> telegramAuthService.resolveWebAppByContact(
+                                            tgUser.id(), tgUser.firstName(), tgUser.lastName(), tgUser.username())
+                                    .map(r -> r.auth() != null
+                                            ? new TelegramAuthResult(true, r.auth(), dto, true, r.maskedPhone(), null)
+                                            : new TelegramAuthResult(false, null, dto, true, r.maskedPhone(),
+                                                    r.registrationToken()))))
                             .defaultIfEmpty(notLinked);
                 })
                 .map(ApiResponse::ok);

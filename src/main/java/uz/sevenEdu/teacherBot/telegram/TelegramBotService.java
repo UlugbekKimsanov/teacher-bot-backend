@@ -14,6 +14,9 @@ import java.time.LocalDateTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import uz.sevenEdu.teacherBot.telegram.repository.TelegramSubscriberRepository;
 import uz.sevenEdu.teacherBot.settings.service.IntegrationSettingsService;
+import uz.sevenEdu.teacherBot.telegram.auth.TelegramAuthService;
+import uz.sevenEdu.teacherBot.user.util.PhoneNumberUtil;
+import org.springframework.web.util.HtmlUtils;
 
 /**
  * Telegram Bot API orqali xabar yuborish servisi.
@@ -30,6 +33,7 @@ public class TelegramBotService {
     private final TelegramSubscriberRepository subscriberRepository;
     private final TelegramProperties telegramProperties;
     private final TelegramLinkTokenService linkTokenService;
+    private final TelegramAuthService telegramAuthService;
 
     private static final String TELEGRAM_API = "https://api.telegram.org";
 
@@ -106,8 +110,10 @@ public class TelegramBotService {
         JsonNode chat = message.path("chat");
         if (message.isMissingNode() || chat.isMissingNode() || !chat.has("id")) return Mono.empty();
 
+        // Bot faqat shaxsiy chatlarda javob beradi — guruh/kanallarga hech narsa yuborilmaydi.
+        if (!"private".equals(textOrNull(chat.path("type")))) return Mono.empty();
+
         long chatId = chat.path("id").asLong();
-        String firstName = textOrNull(message.path("from").path("first_name"));
         String text = textOrNull(message.path("text"));
 
         if ("/stop".equalsIgnoreCase(text)) {
@@ -116,37 +122,89 @@ public class TelegramBotService {
         }
 
         // "/start link_{token}" — ilovadan Telegram ulash (bir martalik token, tugmasiz)
+        JsonNode from = message.path("from");
+        if (!from.has("id")) return Mono.empty();
+        long fromId = from.path("id").asLong();
+
         if (isStartLinkCommand(text)) {
-            return handleStartCommand(chatId, text)
+            return handleStartCommand(chatId, fromId, text)
                     .flatMap(reply -> sendMessage(chatId, reply));
         }
 
-        // Oddiy /start va boshqa har qanday matn — xush kelibsiz + Mini App tugmasi.
+        // Kontakt ulashildi (tugma yoki Mini App'dagi requestContact orqali)
+        JsonNode contact = message.path("contact");
+        if (!contact.isMissingNode() && !contact.isNull()) {
+            return handleContact(chatId, from, contact);
+        }
+
+        // Oddiy /start, "/start auth" va boshqa har qanday xabar — kod yoki kontakt so'rovi.
         // DIQQAT: chat hech qanday xabarnoma ro'yxatiga qo'shilmaydi — ariza/sotuv kabi
         // shaxsiy ma'lumotlar faqat ulangan (telegram_chat_id) ADMIN'larga boradi.
-        return sendMessage(chatId, welcomeText(firstName), miniAppKeyboard());
+        return telegramAuthService.findContactPhone(fromId)
+                .flatMap(phone -> telegramAuthService.rememberContact(phone, ownerOf(chatId, from))
+                        .then(sendCode(chatId, phone, null)).thenReturn(true))
+                .switchIfEmpty(Mono.defer(() -> sendMessage(chatId,
+                        "OAZIS'ga kirish yoki ro'yxatdan o'tish uchun telefon raqamingizni ulashing 👇",
+                        contactKeyboard()).thenReturn(true)))
+                .then();
     }
+
+    private Mono<Void> handleContact(long chatId, JsonNode from, JsonNode contact) {
+        long fromId = from.path("id").asLong();
+        // Faqat o'z raqami: contact.user_id foydalanuvchining o'zi bo'lishi shart
+        if (!contact.has("user_id") || contact.path("user_id").asLong() != fromId) {
+            return sendMessage(chatId, "Faqat o'zingizning telefon raqamingizni ulashing. "
+                    + "Pastdagi «📱 Raqamni ulashish» tugmasini bosing.", contactKeyboard());
+        }
+        String normalized;
+        try {
+            normalized = PhoneNumberUtil.normalizeUzbekPhone(textOrNull(contact.path("phone_number")));
+        } catch (RuntimeException e) {
+            return sendMessage(chatId, "Hozircha faqat O'zbekiston (+998) raqamlari qo'llab-quvvatlanadi.",
+                    REMOVE_KEYBOARD);
+        }
+        return telegramAuthService.rememberContact(normalized, ownerOf(chatId, from))
+                .then(sendCode(chatId, normalized, REMOVE_KEYBOARD));
+    }
+
+    private Mono<Void> sendCode(long chatId, String normalizedPhone, Map<String, Object> replyMarkup) {
+        return telegramAuthService.issueCode(normalizedPhone)
+                .flatMap(issue -> issue.issued()
+                        ? sendMessage(chatId, codeText(issue.code()), replyMarkup)
+                        : sendMessage(chatId, "Kod yaqinda yuborildi, biroz kuting va qayta urinib ko'ring.",
+                                replyMarkup));
+    }
+
+    static String codeText(String code) {
+        return "🔐 OAZIS tasdiqlash kodi: <code>" + HtmlUtils.htmlEscape(code) + "</code>\n\n"
+                + "Kodni ilovaga yoki saytga kiriting. Kod 5 daqiqa amal qiladi. Hech kimga bermang!\n\n"
+                + "Kurslarni ko'rish uchun pastdagi «OAZIS» tugmasini bosing.";
+    }
+
+    private TelegramAuthService.PhoneOwner ownerOf(long chatId, JsonNode from) {
+        return new TelegramAuthService.PhoneOwner(
+                from.path("id").asLong(), chatId,
+                textOrNull(from.path("first_name")),
+                textOrNull(from.path("last_name")),
+                textOrNull(from.path("username")));
+    }
+
+    /** Reply klaviatura: bitta "raqamni ulashish" (request_contact) tugmasi. */
+    static Map<String, Object> contactKeyboard() {
+        return Map.of(
+                "keyboard", java.util.List.of(java.util.List.of(Map.of(
+                        "text", "📱 Raqamni ulashish",
+                        "request_contact", true))),
+                "resize_keyboard", true,
+                "one_time_keyboard", true);
+    }
+
+    static final Map<String, Object> REMOVE_KEYBOARD = Map.of("remove_keyboard", true);
 
     private boolean isStartLinkCommand(String text) {
         if (text == null || !text.startsWith("/start")) return false;
         String[] parts = text.trim().split("\\s+");
         return parts.length >= 2 && parts[1].startsWith("link_");
-    }
-
-    private String welcomeText(String firstName) {
-        String name = firstName == null || firstName.isBlank()
-                ? "" : ", " + org.springframework.web.util.HtmlUtils.htmlEscape(firstName.trim());
-        return "Assalomu alaykum" + name + "! 👋\n"
-                + "<b>OAZIS</b> — onlayn ta'lim platformasi.\n\n"
-                + "Quyidagi tugma orqali kurslar va kitoblarni ko'ring, xarid qiling "
-                + "va o'z kurslaringizni kuzating.";
-    }
-
-    /** Inline klaviatura: bitta web_app tugmasi (Telegram Mini App'ni ochadi). */
-    public Map<String, Object> miniAppKeyboard() {
-        return Map.of("inline_keyboard", java.util.List.of(java.util.List.of(Map.of(
-                "text", "📚 Kurslarni ochish",
-                "web_app", Map.of("url", miniAppUrl())))));
     }
 
     /** Mini App manzili (TELEGRAM_MINI_APP_URL, standart https://oazisedu.uz/tg/). */
@@ -171,10 +229,12 @@ public class TelegramBotService {
     }
 
     /**
-     * /start deeplink dagi bir martalik tokenni userId ga almashtirib, user ga telegram chatId saqlash.
-     * Deeplink formati: /start link_{token} (TelegramLinkTokenService, 15 daqiqa, bir marta).
+     * /start deeplink dagi bir martalik tokenni userId ga almashtirib, user ga telegram chatId va
+     * telegram_user_id (from.id) saqlash. Deeplink formati: /start link_{token}
+     * (TelegramLinkTokenService, 15 daqiqa, bir marta). Har qanday mehmon bo'lmagan rol ulay oladi;
+     * xabarnomalar (ariza/sotuv) baribir faqat ADMIN'larga boradi (notifyAdmins rol bo'yicha filtrlaydi).
      */
-    public Mono<String> handleStartCommand(Long chatId, String text) {
+    public Mono<String> handleStartCommand(Long chatId, Long telegramUserId, String text) {
         if (text == null || !text.startsWith("/start")) {
             return Mono.just("Noma'lum buyruq. /start link_{userId} formatida yuboring.");
         }
@@ -189,16 +249,25 @@ public class TelegramBotService {
         if (!TelegramLinkTokenService.isTokenFormat(token)) {
             return Mono.just("Bu havola eskirgan. Iltimos, ilovadan \"Telegram ulash\" tugmasini qayta bosing.");
         }
+        String expired = "Havola yaroqsiz yoki muddati tugagan (15 daqiqa). "
+                + "Iltimos, ilovadan \"Telegram ulash\" tugmasini qayta bosing.";
         return linkTokenService.consume(token)
                 .flatMap(userRepository::findById)
-                .flatMap(user -> {
-                    user.setTelegramChatId(chatId);
-                    return userRepository.save(user);
-                })
-                .map(user -> "Muvaffaqiyatli ulandi! " + org.springframework.web.util.HtmlUtils.htmlEscape(
-                        user.getFirstName() == null ? "" : user.getFirstName())
-                        + ", endi xabarlar shu yerga keladi.")
-                .defaultIfEmpty("Havola yaroqsiz yoki muddati tugagan (15 daqiqa). "
-                        + "Iltimos, ilovadan \"Telegram ulash\" tugmasini qayta bosing.");
+                .filter(user -> !Boolean.TRUE.equals(user.getIsGuest())
+                        && !uz.sevenEdu.teacherBot.common.util.GuestUtil.isGuest(user.getId()))
+                .flatMap(user -> userRepository.findByTelegramUserId(telegramUserId)
+                        .filter(other -> !other.getId().equals(user.getId()))
+                        .map(other -> "Bu Telegram akkaunt boshqa OAZIS akkauntiga ulangan. "
+                                + "Avval o'sha akkauntdan Telegram'ni uzing.")
+                        .switchIfEmpty(Mono.defer(() -> {
+                            user.setTelegramChatId(chatId);
+                            user.setTelegramUserId(telegramUserId);
+                            return userRepository.save(user)
+                                    .thenReturn("✅ Telegram OAZIS akkauntingizga ulandi. "
+                                            + "Endi ilovaga Telegram orqali ham kira olasiz.");
+                        })))
+                .onErrorResume(org.springframework.dao.DataIntegrityViolationException.class,
+                        e -> Mono.just("Bu Telegram akkaunt boshqa OAZIS akkauntiga ulangan."))
+                .defaultIfEmpty(expired);
     }
 }
