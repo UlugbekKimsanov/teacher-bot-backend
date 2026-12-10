@@ -59,6 +59,8 @@ click:
 payme:
   merchant-id: ${PAYME_MERCHANT_ID:}
   secret-key: ${PAYME_SECRET_KEY:}
+  # Sandbox sinovida https://test.paycom.uz qo'yiladi
+  checkout-url: ${PAYME_CHECKOUT_URL:https://checkout.paycom.uz}
 
 telegram:
   bot-token: ${TELEGRAM_BOT_TOKEN:}

@@ -5,10 +5,12 @@ import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import uz.sevenEdu.teacherBot.payment.payme.entity.PaymeTransaction;
+import uz.sevenEdu.teacherBot.payment.payme.enums.PaymeTransactionStatus;
 
 @Repository
 public interface PaymeTransactionRepository extends ReactiveCrudRepository<PaymeTransaction, Long> {
     Mono<PaymeTransaction> findByPaymeId(String paymeId);
-    Mono<PaymeTransaction> findByMerchantTransId(String merchantTransId);
-    Flux<PaymeTransaction> findByCreateTimeBetween(Long from, Long to);
+    /** Bitta buyurtma (order_id) bo'yicha berilgan holatdagi tranzaksiyalar. */
+    Flux<PaymeTransaction> findByMerchantTransIdAndStatus(String merchantTransId, PaymeTransactionStatus status);
+    Flux<PaymeTransaction> findByCreateTimeBetweenOrderByCreateTimeAsc(Long from, Long to);
 }

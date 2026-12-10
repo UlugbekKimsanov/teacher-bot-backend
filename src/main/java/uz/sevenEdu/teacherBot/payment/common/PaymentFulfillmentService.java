@@ -37,6 +37,8 @@ public class PaymentFulfillmentService {
     private final CourseRepository courseRepository;
     private final PaymentOrderRepository paymentOrderRepository;
     private final uz.sevenEdu.teacherBot.course.repository.CourseGiftBookRepository courseGiftBookRepository;
+    private final uz.sevenEdu.teacherBot.books.repository.UserBookRepository userBookRepository;
+    private final uz.sevenEdu.teacherBot.books.repository.SaleRecordRepository saleRecordRepository;
 
     /**
      * merchantTransId prefiksiga qarab mos oqimni bajaradi.
@@ -70,6 +72,40 @@ public class PaymentFulfillmentService {
                             : Mono.<Void>empty())
                     .then(grantGiftBooks(userId, courseId))
                     .then(consumeTokens(userId, "course", courseId));
+        }
+        return Mono.empty();
+    }
+
+    /**
+     * To'lov QAYTARILGANDA (refund) berilgan kirishni yopadi — onPaymentSuccess'ning teskarisi:
+     *  - "book_{userId}_{bookId}"     → kitob nofaol qilinadi (o'qish joyi saqlanadi), sotuv yozuvi o'chiriladi
+     *  - "course_{userId}_{courseId}" → kursga yozilish o'chiriladi, orders yozuvi CANCELLED bo'ladi
+     * Kurs bilan birga berilgan sovg'a kitoblar qaytarib olinmaydi.
+     * Takror chaqirilsa zarar qilmaydi. Xato bo'lsa xatoni uzatadi — chaqiruvchi provayderga
+     * "bekor qilib bo'lmadi" deb javob beradi va pul qaytarilmaydi.
+     */
+    public Mono<Void> onPaymentRefund(String merchantTransId, String paymentMethod) {
+        if (merchantTransId == null) return Mono.empty();
+        String[] parts = merchantTransId.split("_");
+        if (parts.length != 3) return Mono.empty();
+
+        Long userId;
+        Long productId;
+        try {
+            userId = Long.parseLong(parts[1]);
+            productId = Long.parseLong(parts[2]);
+        } catch (NumberFormatException e) {
+            return Mono.empty();
+        }
+
+        if ("book".equals(parts[0])) {
+            return userBookRepository.setActive(userId, productId, false)
+                    .then(saleRecordRepository.deleteLatestByTransaction(merchantTransId, paymentMethod));
+        }
+        if ("course".equals(parts[0])) {
+            return userCourseRepository.findByUserIdAndCourseId(userId, productId)
+                    .flatMap(userCourseRepository::delete)
+                    .then(paymentOrderRepository.cancelLatestPaidCourseOrder(userId, productId, paymentMethod));
         }
         return Mono.empty();
     }
