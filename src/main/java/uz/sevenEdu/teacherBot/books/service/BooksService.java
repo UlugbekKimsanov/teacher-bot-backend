@@ -279,6 +279,9 @@ public class BooksService {
     /**
      * Barcha kitoblar; userId berilsa har bir kitobda isPurchased (yozuv bor) va
      * inLibrary (is_active) belgilari to'ldiriladi — getBooksByCategory bilan bir xil qoida.
+     * Har bir kitobda onSale belgisi ham qaytadi — sayt (landing + Telegram Mini App) kurslardagi
+     * kabi sotuvdan olinganlarni katalogda yashiradi; "Bonuslar" (kursga sovg'a kitob) esa
+     * muqova/nomni shu ro'yxatdan oladi, shuning uchun bu yerda filtrlanmaydi.
      */
     public Flux<BooksDto> getAllBooks(Long userId) {
         Flux<Books> booksFlux = booksRepository.findAll();
@@ -319,6 +322,7 @@ public class BooksService {
                     if (dto.getPageCount() != null) existing.setPageCount(dto.getPageCount());
                     // Reyting endi qo'lda emas — foydalanuvchi baholari asosida hisoblanadi
                     if (dto.getLanguage() != null) existing.setLanguage(dto.getLanguage());
+                    if (dto.getOnSale() != null) existing.setOnSale(dto.getOnSale());
                     if (dto.getPreviewPages() != null) {
                         try { existing.setPreviewPages(mapper.writeValueAsString(dto.getPreviewPages())); }
                         catch (Exception ignored) {}
@@ -387,6 +391,11 @@ public class BooksService {
                         .then(Mono.just(mapToDto(book, false, false))));
     }
 
+    /** Kitob saytda sotuvdami (null — V49 dan oldingi yozuv, sotuvda deb hisoblanadi). */
+    public static boolean isOnSale(Books book) {
+        return book.getOnSale() == null || book.getOnSale();
+    }
+
     // ── Mappers ─────────────────────────────────────────────────────
 
     private BooksDto mapToDto(Books entity, boolean isPurchased, boolean inLibrary) {
@@ -429,6 +438,7 @@ public class BooksService {
                 .language(entity.getLanguage())
                 .deliveryType(entity.getDeliveryType())
                 .deliveryPrice(entity.getDeliveryPrice())
+                .onSale(isOnSale(entity))
                 .coverUrl(fileStorageService.toPublicUrl(entity.getCoverImage()))
                 .imageUrls(readImageList(entity.getImages()).stream()
                         .map(fileStorageService::toPublicUrl)
@@ -474,6 +484,7 @@ public class BooksService {
                 .language(dto.getLanguage())
                 .deliveryType(dto.getDeliveryType())
                 .deliveryPrice(dto.getDeliveryPrice())
+                .onSale(dto.getOnSale() == null || dto.getOnSale())
                 .previewPages(previewJson)
                 .imageId(dto.getImageId())
                 .fileId(dto.getFileId())

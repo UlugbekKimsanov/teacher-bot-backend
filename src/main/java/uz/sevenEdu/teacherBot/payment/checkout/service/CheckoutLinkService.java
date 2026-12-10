@@ -103,6 +103,10 @@ public class CheckoutLinkService {
         return booksRepository.findById(bookId)
                 .switchIfEmpty(Mono.error(new NotFoundException("Kitob topilmadi")))
                 .flatMap(book -> {
+                    if (Boolean.FALSE.equals(book.getOnSale())) {
+                        return Mono.<Books>error(new BadRequestException(
+                                "Bu kitob hozirda sotuvda emas"));
+                    }
                     if (Boolean.TRUE.equals(book.getIsFree())
                             || book.getPrice() == null || book.getPrice() <= 0) {
                         return Mono.<Books>error(new BadRequestException(

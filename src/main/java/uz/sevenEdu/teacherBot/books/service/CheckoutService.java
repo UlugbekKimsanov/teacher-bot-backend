@@ -44,6 +44,10 @@ public class CheckoutService {
 
         return booksRepository.findById(bookId)
                 .switchIfEmpty(Mono.error(new RuntimeException("Kitob topilmadi")))
+                // Sotuvdan olingan kitobga yangi to'lov boshlanmaydi (admin: saytda sotuv holati)
+                .filter(book -> !Boolean.FALSE.equals(book.getOnSale()))
+                .switchIfEmpty(Mono.error(new uz.sevenEdu.teacherBot.common.exception.BadRequestException(
+                        "Bu kitob hozirda sotuvda emas")))
                 .map(book -> {
                     int priceSum = book.getPrice() != null ? book.getPrice() : 0;
                     // Bosma kitob + pullik yetkazib berish — umumiy to'lov summasiga qo'shamiz

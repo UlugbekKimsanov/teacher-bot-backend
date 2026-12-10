@@ -39,6 +39,8 @@ public class Books {
     private String previewPages;    // JSON array string
     private String coverImage;      // yuklangan muqova rasmi yo'li
     private String images;          // qo'shimcha rasmlar (galereya) — JSON array string
+    // Saytda (landing + Telegram Mini App) sotuvda/ko'rinadimi. null — eski yozuv, sotuvda deb hisoblanadi.
+    private Boolean onSale;
     private Integer imageId;
     private Integer fileId;
     private String filePath;

@@ -1314,6 +1314,8 @@ public class AdminController {
             book.setFilePath(null);
             book.setCoverImage(null);
             book.setImages(null);
+            // Saytda sotuv holati berilmasa — yangi kitob darhol sotuvda
+            if (book.getOnSale() == null) book.setOnSale(true);
             if (book.getCreatedAt() == null) book.setCreatedAt(LocalDateTime.now());
             return booksRepository.save(book).map(ApiResponse::ok);
         }));
@@ -1350,8 +1352,31 @@ public class AdminController {
                     // "Saqlash" yuklangan PDF yo'lini null qilib yuborardi).
                     if (body.getImageId() != null) b.setImageId(body.getImageId());
                     if (body.getFileId() != null) b.setFileId(body.getFileId());
+                    // Sotuv holati yuborilmasa (eski klient) — o'zgarmaydi
+                    if (body.getOnSale() != null) b.setOnSale(body.getOnSale());
                     b.setUpdatedAt(LocalDateTime.now());
                     return booksRepository.save(b);
+                })
+                .map(ApiResponse::ok)
+        );
+    }
+
+    /**
+     * Kitobni saytda (landing + Telegram Mini App) sotuvga chiqarish / sotuvdan olish.
+     * Sotuvdan olingan kitob katalogda ko'rinmaydi va unga yangi to'lov boshlab bo'lmaydi;
+     * avval sotib olganlar kitobni saqlab qoladi.
+     */
+    @PatchMapping("/books/{id}/on-sale")
+    public Mono<ApiResponse<Books>> setBookOnSale(Authentication auth,
+                                                  @PathVariable Long id,
+                                                  @RequestParam boolean onSale) {
+        return requireAdmin(auth).then(
+            booksRepository.findById(id)
+                .switchIfEmpty(Mono.error(new NotFoundException("Kitob topilmadi")))
+                .flatMap(book -> {
+                    book.setOnSale(onSale);
+                    book.setUpdatedAt(LocalDateTime.now());
+                    return booksRepository.save(book);
                 })
                 .map(ApiResponse::ok)
         );

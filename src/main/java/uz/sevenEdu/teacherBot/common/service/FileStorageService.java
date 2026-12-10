@@ -196,6 +196,13 @@ public class FileStorageService {
         return store(filePart, UploadKind.AUDIO, entityDir("break", groupId), "track_" + groupId, null);
     }
 
+    // ── Ilova ko'rinish sozlamalari ───────────────────────
+
+    /** Ilova ko'rinish rasmi (masalan "Tillar" sahifasi foni). Path: ui/{name}_{uid}.{ext} */
+    public Mono<String> saveUiImage(String name, FilePart filePart, String oldPath) {
+        return store(filePart, UploadKind.IMAGE, basePath.resolve("ui"), name, oldPath);
+    }
+
     // ── Lesson ─────────────────────────────────────────────
 
     /** Dars videosi (maks. 2 GB). Path: lessons/{lessonId}/video_{lessonId}_{uid}.{ext} */

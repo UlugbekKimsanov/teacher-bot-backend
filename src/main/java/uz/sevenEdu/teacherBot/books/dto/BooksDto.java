@@ -27,6 +27,7 @@ public class BooksDto {
     private String language;
     private String deliveryType;     // FREE | NEGOTIABLE | PAID (bosma kitoblar uchun)
     private Integer deliveryPrice;   // PAID bo'lsa — yetkazib berish narxi (so'm)
+    private Boolean onSale;          // saytda sotuvda (false — sotib olib bo'lmaydi)
     private List<String> previewPages;
     private Boolean isPurchased;
     private Boolean inLibrary;
