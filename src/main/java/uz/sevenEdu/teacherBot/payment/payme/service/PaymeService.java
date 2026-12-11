@@ -67,6 +67,8 @@ public class PaymeService {
     /** -31050..-31099 — account (buyurtma) xatolari. */
     private static final int ERR_ORDER_NOT_FOUND        = -31050;
     private static final int ERR_ORDER_ALREADY_PAID     = -31051;
+    /** Buyurtma boshqa tranzaksiya bilan band (Payme sandbox account diapazonini talab qiladi). */
+    private static final int ERR_ORDER_BUSY             = -31052;
 
     /** account xatolarida "data" — xato bo'lgan account maydoni nomi. */
     private static final String ACCOUNT_FIELD = "order_id";
@@ -177,7 +179,7 @@ public class PaymeService {
 
     /**
      * Yangi tranzaksiya. Bitta buyurtma uchun faqat bitta faol (to'lov kutayotgan) tranzaksiya
-     * bo'lishi mumkin: boshqasi bor bo'lsa -31008. Muddati o'tgan eskilari shu yerda bekor qilinadi.
+     * bo'lishi mumkin: boshqasi bor bo'lsa -31052. Muddati o'tgan eskilari shu yerda bekor qilinadi.
      */
     private Mono<PaymeResponse> createNew(PaymeRequest req) {
         String merchantTransId = req.getMerchantTransId();
@@ -190,7 +192,7 @@ public class PaymeService {
                 .flatMap(busy -> {
                     if (busy) {
                         return Mono.just(PaymeResponse.error(
-                                req.getId(), ERR_COULD_NOT_PERFORM, MSG_ORDER_BUSY));
+                                req.getId(), ERR_ORDER_BUSY, MSG_ORDER_BUSY, ACCOUNT_FIELD));
                     }
                     PaymeTransaction tx = PaymeTransaction.builder()
                             .paymeId(req.getPaymeTransId())
