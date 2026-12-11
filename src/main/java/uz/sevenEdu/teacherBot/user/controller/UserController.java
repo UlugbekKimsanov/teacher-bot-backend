@@ -147,8 +147,21 @@ public class UserController {
                 .firstName(user.getFirstName())
                 .lastName(user.getLastName())
                 .phone(user.getPhone())
+                .email(user.getEmail())
                 .role(user.getRole())
+                .isGuest(Boolean.TRUE.equals(user.getIsGuest()))
+                .avatarUrl(AuthResponse.publicAvatar(user.getAvatarUrl()))
                 .build();
+    }
+
+    /** Joriy foydalanuvchi profili (token qaytarilmaydi) — ilova avatar/ismni yangilaydi. */
+    @GetMapping("/me")
+    public Mono<ApiResponse<AuthResponse>> me(@RequestHeader("Authorization") String authHeader) {
+        Long userId = extractUserId(authHeader);
+        return userRepository.findById(userId)
+                .switchIfEmpty(Mono.error(new uz.sevenEdu.teacherBot.common.exception.NotFoundException(
+                        "Foydalanuvchi topilmadi")))
+                .map(user -> ApiResponse.ok(toResponse(user)));
     }
 
     private String getExtension(String filename) {

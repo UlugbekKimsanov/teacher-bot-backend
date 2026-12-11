@@ -110,7 +110,7 @@ public class ChatListService {
                             .flagEmoji(c.getFlagEmoji())
                             .avatarUrl(groupAvatarUrl(c, s))
                             .backgroundUrl(s != null ? fileStorageService.toPublicUrl(s.getBackgroundImage()) : null)
-                            .lastMessage(g != null ? preview(g.getText(), g.getMediaType(), g.getMessageType()) : null)
+                            .lastMessage(g != null ? preview(g.getText(), g.getMediaType(), g.getMediaName(), g.getMessageType()) : null)
                             .lastSenderName(g != null ? g.getSenderName() : null)
                             .lastSenderRole(g != null ? g.getSenderRole() : null)
                             .lastTime(g != null ? iso(g.getCreatedAt()) : null)
@@ -125,7 +125,7 @@ public class ChatListService {
                                 .flagEmoji(c.getFlagEmoji())
                                 .avatarUrl(null)
                                 .backgroundUrl(null)
-                                .lastMessage(d != null ? preview(d.getText(), d.getMediaType(), null) : null)
+                                .lastMessage(d != null ? preview(d.getText(), d.getMediaType(), d.getMediaName(), null) : null)
                                 .lastSenderName(d == null ? null
                                         : (userId.equals(d.getSenderId()) ? "Siz" : "O'qituvchi"))
                                 .lastSenderRole(d != null ? d.getSenderRole() : null)
@@ -150,18 +150,15 @@ public class ChatListService {
         return t != null ? t.toString() : null;
     }
 
-    private static String preview(String text, String mediaType, String messageType) {
+    private static String preview(String text, String mediaType, String mediaName, String messageType) {
         String result;
         if ("conference".equals(messageType)) {
             result = "🎥 Konferensiya";
         } else if (text != null && !text.isBlank()) {
             result = text.trim();
-        } else if ("image".equals(mediaType)) {
-            result = "📷 Rasm";
-        } else if (mediaType != null) {
-            result = "📎 Fayl";
         } else {
-            result = "";
+            String label = ChatService.mediaLabel(mediaType, mediaName);
+            result = label != null ? label : "";
         }
         return result.length() > PREVIEW_MAX ? result.substring(0, PREVIEW_MAX) : result;
     }
@@ -224,6 +221,33 @@ public class ChatListService {
                 })
                 .then(Mono.defer(() -> toDto(course, true)))
                 .doOnNext(dto -> groupChat.broadcastSettings(courseId, dto.getAvatarUrl(), dto.getBackgroundUrl())));
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // Chat media biriktirmasi (guruh va shaxsiy chat uchun umumiy)
+    // ═══════════════════════════════════════════════════════
+
+    /**
+     * Kurs a'zosi (o'quvchi, ustoz yoki admin) chat uchun media yuklaydi.
+     * Natija: {mediaPath, mediaUrl, mediaType, fileName, size}. Xabar WS orqali mediaPath bilan yuboriladi.
+     */
+    public Mono<Map<String, Object>> uploadMedia(Long courseId, Long userId, FilePart file) {
+        if (userId == null || GuestUtil.isGuest(userId)) {
+            return Mono.error(new ForbiddenException("Mehmon rejimida fayl yuborib bo'lmaydi"));
+        }
+        return requireCourse(courseId).flatMap(course -> chatService.isMemberOfCourse(courseId, userId)
+                .flatMap(member -> {
+                    if (!member) return Mono.error(new ForbiddenException("Siz bu kurs a'zosi emassiz"));
+                    return fileStorageService.saveChatMedia(courseId, file).map(media -> {
+                        Map<String, Object> out = new java.util.LinkedHashMap<>();
+                        out.put("mediaPath", media.mediaPath());
+                        out.put("mediaUrl", fileStorageService.toPublicUrl(media.mediaPath()));
+                        out.put("mediaType", media.mediaType());
+                        out.put("fileName", media.fileName());
+                        out.put("size", media.size());
+                        return out;
+                    });
+                }));
     }
 
     private Mono<Course> requireCourse(Long courseId) {

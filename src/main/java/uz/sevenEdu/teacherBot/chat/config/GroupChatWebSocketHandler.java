@@ -14,6 +14,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import uz.sevenEdu.teacherBot.chat.dto.ChatMessageDto;
 import uz.sevenEdu.teacherBot.chat.service.ChatService;
+import uz.sevenEdu.teacherBot.common.service.FileStorageService;
 import uz.sevenEdu.teacherBot.user.enums.UserRole;
 import uz.sevenEdu.teacherBot.user.security.JwtUtil;
 
@@ -34,6 +35,7 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
     private final JwtUtil jwtUtil;
     private final ChatService chatService;
     private final ObjectMapper objectMapper;
+    private final FileStorageService fileStorageService;
 
     // Room key = courseId -> list of sinks
     private final Map<Long, List<Sinks.Many<Object>>> roomSinks = new ConcurrentHashMap<>();
@@ -150,16 +152,17 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
                         .then();
             }
 
-            String text = node.hasNonNull("text") ? node.get("text").asText().trim() : "";
-            if (text.length() > ChatWebSocketHandler.MAX_TEXT_LENGTH) {
-                text = text.substring(0, ChatWebSocketHandler.MAX_TEXT_LENGTH);
-            }
-            String mediaPath = node.hasNonNull("mediaPath") ? node.get("mediaPath").asText() : null;
-            String mediaType = node.hasNonNull("mediaType") ? node.get("mediaType").asText() : null;
+            String rawText = node.hasNonNull("text") ? node.get("text").asText().trim() : "";
+            final String text = rawText.length() > ChatWebSocketHandler.MAX_TEXT_LENGTH
+                    ? rawText.substring(0, ChatWebSocketHandler.MAX_TEXT_LENGTH)
+                    : rawText;
 
-            if (text.isBlank() && mediaPath == null) return Mono.empty();
-
-            return chatService.saveGroupMessage(courseId, senderId, senderRole, senderName, text, mediaPath, mediaType)
+            return ChatWebSocketHandler.resolveMedia(fileStorageService, courseId, node)
+                    .flatMap(media -> {
+                        if (text.isBlank() && media.path() == null) return Mono.<ChatMessageDto>empty();
+                        return chatService.saveGroupMessage(courseId, senderId, senderRole, senderName, text,
+                                media.path(), media.type(), media.name());
+                    })
                     .doOnNext(saved -> broadcastToRoom(courseId, saved))
                     .then();
         } catch (Exception e) {

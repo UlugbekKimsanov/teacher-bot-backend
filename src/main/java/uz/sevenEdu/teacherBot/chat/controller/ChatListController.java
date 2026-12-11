@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
@@ -27,6 +28,7 @@ import java.util.List;
  *  - DELETE /api/v1/chat/group/{courseId}/avatar
  *  - POST   /api/v1/chat/group/{courseId}/background  (multipart "file")
  *  - DELETE /api/v1/chat/group/{courseId}/background
+ *  - POST   /api/v1/chat/media?courseId={id}           (multipart "file") — chat biriktirmasi
  */
 @RestController
 @RequestMapping("/api/v1/chat")
@@ -78,6 +80,15 @@ public class ChatListController {
         return userId(auth)
                 .flatMap(uid -> chatListService.deleteImage(courseId, uid, ChatListService.KIND_BACKGROUND))
                 .map(dto -> ApiResponse.ok("O'chirildi", dto));
+    }
+
+    @PostMapping(value = "/media", consumes = "multipart/form-data")
+    public Mono<ApiResponse<java.util.Map<String, Object>>> uploadMedia(Authentication auth,
+                                                                       @RequestParam Long courseId,
+                                                                       @RequestPart("file") FilePart file) {
+        return userId(auth)
+                .flatMap(uid -> chatListService.uploadMedia(courseId, uid, file))
+                .map(ApiResponse::ok);
     }
 
     private Mono<Long> userId(Authentication auth) {

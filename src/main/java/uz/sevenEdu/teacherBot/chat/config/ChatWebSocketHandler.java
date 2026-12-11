@@ -14,6 +14,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import uz.sevenEdu.teacherBot.chat.dto.ChatMessageDto;
 import uz.sevenEdu.teacherBot.chat.service.ChatService;
+import uz.sevenEdu.teacherBot.common.service.FileStorageService;
 import uz.sevenEdu.teacherBot.common.util.GuestUtil;
 import uz.sevenEdu.teacherBot.user.enums.UserRole;
 import uz.sevenEdu.teacherBot.user.security.JwtUtil;
@@ -31,6 +32,7 @@ public class ChatWebSocketHandler implements WebSocketHandler {
     private final JwtUtil jwtUtil;
     private final ChatService chatService;
     private final ObjectMapper objectMapper;
+    private final FileStorageService fileStorageService;
 
     /** Bitta xabar matnining eng katta uzunligi (belgi). */
     static final int MAX_TEXT_LENGTH = 4000;
@@ -133,21 +135,49 @@ public class ChatWebSocketHandler implements WebSocketHandler {
     private Mono<Void> handleIncoming(String payload, Long courseId, Long studentId, Long senderId, String senderRole, String roomKey) {
         try {
             JsonNode node = objectMapper.readTree(payload);
-            String text = node.hasNonNull("text") ? node.get("text").asText().trim() : "";
-            if (text.length() > MAX_TEXT_LENGTH) text = text.substring(0, MAX_TEXT_LENGTH);
-            String mediaPath = node.hasNonNull("mediaPath") ? node.get("mediaPath").asText() : null;
-            String mediaType = node.hasNonNull("mediaType") ? node.get("mediaType").asText() : null;
+            String rawText = node.hasNonNull("text") ? node.get("text").asText().trim() : "";
+            final String text = rawText.length() > MAX_TEXT_LENGTH ? rawText.substring(0, MAX_TEXT_LENGTH) : rawText;
 
-            // Matn ham, media ham bo'lmasa — e'tiborsiz
-            if (text.isBlank() && mediaPath == null) return Mono.empty();
-
-            return chatService.saveMessage(courseId, studentId, senderId, senderRole, text, mediaPath, mediaType)
+            return resolveMedia(fileStorageService, courseId, node)
+                    .flatMap(media -> {
+                        // Matn ham, (yaroqli) media ham bo'lmasa — e'tiborsiz
+                        if (text.isBlank() && media.path() == null) return Mono.<ChatMessageDto>empty();
+                        return chatService.saveMessage(courseId, studentId, senderId, senderRole, text,
+                                media.path(), media.type(), media.name());
+                    })
                     .doOnNext(saved -> broadcastToRoom(roomKey, saved))
                     .then();
         } catch (Exception e) {
             log.error("Error processing chat message", e);
             return Mono.empty();
         }
+    }
+
+    /** WS xabaridagi media (yaroqsiz bo'lsa path/type/name = null). */
+    record IncomingMedia(String path, String type, String name) {
+        static final IncomingMedia NONE = new IncomingMedia(null, null, null);
+    }
+
+    /**
+     * {@code mediaPath} faqat shu kursning {@code chats/{courseId}/media/} papkasidagi mavjud fayl
+     * bo'lsa qabul qilinadi (aks holda media e'tiborsiz qoldiriladi). Turi fayl kengaytmasidan
+     * server tomonda aniqlanadi; {@code mediaName} tozalanadi.
+     */
+    static Mono<IncomingMedia> resolveMedia(FileStorageService storage, Long courseId, JsonNode node) {
+        String rawPath = node.hasNonNull("mediaPath") ? node.get("mediaPath").asText() : null;
+        if (rawPath == null || rawPath.isBlank()) return Mono.just(IncomingMedia.NONE);
+        String clientType = node.hasNonNull("mediaType") ? node.get("mediaType").asText() : null;
+        String rawName = node.hasNonNull("mediaName") ? node.get("mediaName").asText() : null;
+        return storage.validateChatMediaPath(courseId, rawPath)
+                .map(path -> {
+                    String type = FileStorageService.chatMediaTypeOfPath(path);
+                    if (type == null) {
+                        type = ("image".equals(clientType) || "video".equals(clientType)
+                                || "audio".equals(clientType)) ? clientType : "file";
+                    }
+                    return new IncomingMedia(path, type, FileStorageService.sanitizeFileName(rawName));
+                })
+                .defaultIfEmpty(IncomingMedia.NONE);
     }
 
     private void broadcastToRoom(String roomKey, ChatMessageDto msg) {

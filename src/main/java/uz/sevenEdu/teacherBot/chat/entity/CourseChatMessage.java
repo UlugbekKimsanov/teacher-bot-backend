@@ -20,7 +20,8 @@ public class CourseChatMessage {
     private String senderName;
     private String text;
     private String mediaPath;  // yuklangan media yo'li
-    private String mediaType;  // "image" or "file"
+    private String mediaType;  // "image" | "video" | "audio" | "file"
+    private String mediaName;  // asl (tozalangan) fayl nomi
     private String messageType; // "message" or "conference"
     private Boolean pinned;
     private String conferenceUrl;

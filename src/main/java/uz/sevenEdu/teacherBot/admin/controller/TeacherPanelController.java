@@ -378,7 +378,8 @@ public class TeacherPanelController {
         if (!text.isEmpty()) {
             return text.length() > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + "…" : text;
         }
-        if ("image".equals(m.getMediaType())) return "📷 Rasm";
+        String label = ChatService.mediaLabel(m.getMediaType(), m.getMediaName());
+        if (label != null) return label;
         return m.getMediaPath() != null ? "📎 Fayl" : "";
     }
 

@@ -57,7 +57,7 @@ public class ChatService {
 
     public Mono<ChatMessageDto> saveMessage(Long courseId, Long studentId, Long senderId,
                                             String senderRole, String text,
-                                            String mediaPath, String mediaType) {
+                                            String mediaPath, String mediaType, String mediaName) {
         ChatMessage msg = ChatMessage.builder()
                 .courseId(courseId)
                 .studentId(studentId)
@@ -66,6 +66,7 @@ public class ChatService {
                 .text(text)
                 .mediaPath(mediaPath)
                 .mediaType(mediaType)
+                .mediaName(mediaName)
                 .createdAt(LocalDateTime.now())
                 .build();
         return chatMessageRepository.save(msg)
@@ -75,7 +76,7 @@ public class ChatService {
                         Notification n = Notification.builder()
                                 .userId(studentId)
                                 .title("Ustoz xabar yubordi")
-                                .body(notifBody(text, mediaType))
+                                .body(notifBody(text, mediaType, mediaName))
                                 .type("CHAT")
                                 .refId(saved.getCourseId())
                                 .isRead(false)
@@ -90,7 +91,7 @@ public class ChatService {
                                     .flatMap(teacherId -> notificationRepository.save(Notification.builder()
                                             .userId(teacherId)
                                             .title("O'quvchidan savol: " + studentName)
-                                            .body(notifBody(text, mediaType))
+                                            .body(notifBody(text, mediaType, mediaName))
                                             .type("CHAT")
                                             .refId(saved.getCourseId())
                                             .isRead(false)
@@ -255,7 +256,7 @@ public class ChatService {
 
     public Mono<ChatMessageDto> saveGroupMessage(Long courseId, Long senderId, String senderRole,
                                                  String senderName, String text,
-                                                 String mediaPath, String mediaType) {
+                                                 String mediaPath, String mediaType, String mediaName) {
         CourseChatMessage msg = CourseChatMessage.builder()
                 .courseId(courseId)
                 .senderId(senderId)
@@ -264,6 +265,7 @@ public class ChatService {
                 .text(text)
                 .mediaPath(mediaPath)
                 .mediaType(mediaType)
+                .mediaName(mediaName)
                 .messageType("message")
                 .pinned(false)
                 .conferenceActive(false)
@@ -371,13 +373,26 @@ public class ChatService {
     // Helpers
     // ═══════════════════════════════════════════════════════
 
-    private String notifBody(String text, String mediaType) {
+    private String notifBody(String text, String mediaType, String mediaName) {
         if (text != null && !text.isBlank()) {
             return text.length() > 100 ? text.substring(0, 100) + "..." : text;
         }
-        if ("image".equals(mediaType)) return "📷 Rasm";
-        if (mediaType != null) return "📎 Fayl";
-        return "";
+        String label = mediaLabel(mediaType, mediaName);
+        return label != null ? label : "";
+    }
+
+    /**
+     * Matnsiz media xabar uchun qisqa yorliq (chatlar ro'yxati / bildirishnoma):
+     * "📷 Rasm", "🎬 Video", "🎵 Audio", "📎 {fayl nomi yoki Fayl}". Media bo'lmasa null.
+     */
+    public static String mediaLabel(String mediaType, String mediaName) {
+        if (mediaType == null || mediaType.isBlank()) return null;
+        return switch (mediaType) {
+            case "image" -> "📷 Rasm";
+            case "video" -> "🎬 Video";
+            case "audio" -> "🎵 Audio";
+            default -> "📎 " + (mediaName != null && !mediaName.isBlank() ? mediaName.trim() : "Fayl");
+        };
     }
 
     private ChatMessageDto toDto(ChatMessage m) {
@@ -390,6 +405,7 @@ public class ChatService {
                 .text(m.getText())
                 .mediaUrl(fileStorageService.toPublicUrl(m.getMediaPath()))
                 .mediaType(m.getMediaType())
+                .mediaName(m.getMediaName())
                 .createdAt(m.getCreatedAt() != null ? m.getCreatedAt().toString() : null)
                 .type("message")
                 .build();
@@ -405,6 +421,7 @@ public class ChatService {
                 .text(m.getText())
                 .mediaUrl(fileStorageService.toPublicUrl(m.getMediaPath()))
                 .mediaType(m.getMediaType())
+                .mediaName(m.getMediaName())
                 .createdAt(m.getCreatedAt() != null ? m.getCreatedAt().toString() : null)
                 .type("message")
                 .messageType(m.getMessageType() != null ? m.getMessageType() : "message")

@@ -20,6 +20,7 @@ public class ChatMessage {
     private String senderRole; // "user" or "teacher"
     private String text;
     private String mediaPath;  // yuklangan media yo'li
-    private String mediaType;  // "image" or "file"
+    private String mediaType;  // "image" | "video" | "audio" | "file"
+    private String mediaName;  // asl (tozalangan) fayl nomi
     private LocalDateTime createdAt;
 }

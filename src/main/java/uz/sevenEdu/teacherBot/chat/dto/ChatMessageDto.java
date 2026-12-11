@@ -18,7 +18,8 @@ public class ChatMessageDto {
     private String senderName;
     private String text;
     private String mediaUrl;   // public URL (/files/...)
-    private String mediaType;  // "image" or "file"
+    private String mediaType;  // "image" | "video" | "audio" | "file"
+    private String mediaName;  // asl fayl nomi (yoki null)
     private String createdAt;
     private String type; // "message", "history", "error"
     private String messageType; // "message" or "conference"

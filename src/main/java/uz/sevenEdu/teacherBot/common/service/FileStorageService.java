@@ -68,7 +68,21 @@ public class FileStorageService {
                 "Kitob fayli hajmi 200 MB dan oshmasligi kerak"),
         PDF(Set.of(".pdf"), 200L * 1024 * 1024,
                 "Faqat PDF fayl qabul qilinadi",
-                "PDF hajmi 200 MB dan oshmasligi kerak");
+                "PDF hajmi 200 MB dan oshmasligi kerak"),
+        // ── Chat biriktirmalari (guruh va shaxsiy chat) ──
+        CHAT_IMAGE(Set.of(".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"), 10L * 1024 * 1024,
+                "Faqat JPG, PNG, WebP, GIF yoki HEIC rasm qabul qilinadi",
+                "Rasm hajmi 10 MB dan oshmasligi kerak"),
+        CHAT_VIDEO(Set.of(".mp4", ".mov", ".webm"), 100L * 1024 * 1024,
+                "Faqat MP4, MOV yoki WebM video qabul qilinadi",
+                "Video hajmi 100 MB dan oshmasligi kerak"),
+        CHAT_AUDIO(Set.of(".mp3", ".m4a", ".aac", ".ogg", ".wav", ".opus", ".weba"), 25L * 1024 * 1024,
+                "Faqat MP3, M4A, AAC, OGG, WAV yoki OPUS audio qabul qilinadi",
+                "Audio hajmi 25 MB dan oshmasligi kerak"),
+        CHAT_FILE(Set.of(".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".zip"),
+                25L * 1024 * 1024,
+                "Faqat PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, TXT yoki ZIP fayl qabul qilinadi",
+                "Fayl hajmi 25 MB dan oshmasligi kerak");
 
         private final Set<String> extensions;
         private final long maxBytes;
@@ -91,11 +105,19 @@ public class FileStorageService {
      * Natija — bazaga yoziladigan nisbiy yo'l.
      */
     private Mono<String> store(FilePart filePart, UploadKind kind, Path dir, String baseName, String oldPath) {
+        return store(filePart, kind, dir, baseName, oldPath, null);
+    }
+
+    /** {@code forcedExt} berilsa (masalan, nomida kengaytma yo'q fayl uchun Content-Type'dan) — shu ishlatiladi. */
+    private Mono<String> store(FilePart filePart, UploadKind kind, Path dir, String baseName, String oldPath,
+                               String forcedExt) {
         return Mono.defer(() -> {
             if (filePart == null || filePart.filename() == null || filePart.filename().isBlank()) {
                 return Mono.error(new BadRequestException("Fayl tanlanmagan"));
             }
-            String ext = getExtension(filePart.filename()).toLowerCase(Locale.ROOT);
+            String ext = forcedExt != null
+                    ? forcedExt
+                    : getExtension(filePart.filename()).toLowerCase(Locale.ROOT);
             if (!kind.extensions.contains(ext)) {
                 return Mono.error(new BadRequestException(kind.typeMessage));
             }
@@ -211,6 +233,166 @@ public class FileStorageService {
      */
     public Mono<String> saveChatImage(Long courseId, String kind, FilePart filePart, String oldPath) {
         return store(filePart, UploadKind.IMAGE, entityDir("chats", courseId), kind + "_" + courseId, oldPath);
+    }
+
+    /** Chat media biriktirmasi saqlangandan keyingi natija. */
+    public record ChatMedia(String mediaPath, String mediaType, String fileName, Long size) {}
+
+    private static final String CHAT_MEDIA_UNSUPPORTED =
+            "Bu fayl turi qo'llab-quvvatlanmaydi. Rasm (JPG, PNG, WebP, GIF, HEIC), video (MP4, MOV, WebM), "
+                    + "audio (MP3, M4A, AAC, OGG, WAV, OPUS) yoki hujjat (PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, TXT, ZIP) yuboring";
+
+    /**
+     * Chat biriktirmasi (rasm / video / audio / fayl).
+     * Path: chats/{courseId}/media/media_{courseId}_{uid}.{ext}
+     * Turi kengaytma bo'yicha (kengaytma bo'lmasa Content-Type bo'yicha) aniqlanadi.
+     */
+    public Mono<ChatMedia> saveChatMedia(Long courseId, FilePart filePart) {
+        return Mono.defer(() -> {
+            if (filePart == null || filePart.filename() == null || filePart.filename().isBlank()) {
+                return Mono.error(new BadRequestException("Fayl tanlanmagan"));
+            }
+            String ext = getExtension(filePart.filename()).toLowerCase(Locale.ROOT);
+            if (ext.isEmpty() || chatKindOfExtension(ext) == null) {
+                String fromType = extensionFromContentType(filePart.headers().getContentType());
+                if (fromType != null) ext = fromType;
+            }
+            // Brauzer ovozli xabari (MediaRecorder) audio/webm bo'lib keladi — video emas,
+            // audio sifatida ".weba" bilan saqlaymiz (tur fayl kengaytmasidan aniqlanadi).
+            MediaType ct = filePart.headers().getContentType();
+            if (".webm".equals(ext) && ((ct != null && "audio".equalsIgnoreCase(ct.getType()))
+                    || filePart.filename().toLowerCase(Locale.ROOT).startsWith("voice_"))) {
+                ext = ".weba";
+            }
+            UploadKind kind = chatKindOfExtension(ext);
+            if (kind == null) return Mono.error(new BadRequestException(CHAT_MEDIA_UNSUPPORTED));
+            String fileName = sanitizeFileName(filePart.filename());
+            String mediaType = chatMediaTypeOf(kind);
+            return store(filePart, kind, chatMediaDir(courseId), "media_" + courseId, null, ext)
+                    .flatMap(path -> Mono.fromCallable(() -> new ChatMedia(path, mediaType, fileName,
+                                    storedFileSize(path)))
+                            .subscribeOn(Schedulers.boundedElastic()));
+        });
+    }
+
+    /**
+     * Klient yuborgan media yo'lini tekshiradi: faqat shu kursning {@code chats/{courseId}/media/}
+     * papkasidagi mavjud fayl qabul qilinadi. {@code /files/...} public URL ham qabul qilinadi.
+     * Natija — bazaga yoziladigan normallashgan nisbiy yo'l, yaroqsiz bo'lsa bo'sh Mono.
+     */
+    public Mono<String> validateChatMediaPath(Long courseId, String clientPath) {
+        if (courseId == null || clientPath == null || clientPath.isBlank()) return Mono.empty();
+        String p = clientPath.trim().replace("\\", "/");
+        int filesIdx = p.indexOf("/files/");
+        if (filesIdx >= 0 && (p.startsWith("http://") || p.startsWith("https://") || filesIdx == 0)) {
+            p = p.substring(filesIdx + "/files/".length());
+            try {
+                p = UriUtils.decode(p, StandardCharsets.UTF_8);
+            } catch (RuntimeException e) {
+                return Mono.empty();
+            }
+        } else if (p.startsWith("http://") || p.startsWith("https://")) {
+            return Mono.empty();
+        }
+        while (p.startsWith("/")) p = p.substring(1);
+        if (p.contains("..") || p.indexOf('\0') >= 0) return Mono.empty();
+        final String candidate = p;
+        return Mono.fromCallable(() -> {
+                    Path resolved = basePath.resolve(candidate).normalize();
+                    Path dir = chatMediaDir(courseId).normalize();
+                    if (!resolved.startsWith(dir) || resolved.equals(dir)) return null;
+                    if (!Files.isRegularFile(resolved)) return null;
+                    return basePath.relativize(resolved).toString().replace("\\", "/");
+                })
+                .subscribeOn(Schedulers.boundedElastic())
+                .onErrorResume(e -> Mono.empty());
+    }
+
+    /** Saqlangan chat media yo'lidan turi: "image" | "video" | "audio" | "file" (noma'lum bo'lsa null). */
+    public static String chatMediaTypeOfPath(String path) {
+        if (path == null) return null;
+        String name = path.replace("\\", "/");
+        name = name.substring(name.lastIndexOf('/') + 1);
+        int dot = name.lastIndexOf('.');
+        UploadKind kind = dot >= 0 ? chatKindOfExtension(name.substring(dot).toLowerCase(Locale.ROOT)) : null;
+        return kind == null ? null : chatMediaTypeOf(kind);
+    }
+
+    /** Asl fayl nomini tozalaydi: papka qismlari, boshqaruv belgilari olib tashlanadi, 255 belgigacha. */
+    public static String sanitizeFileName(String original) {
+        if (original == null) return null;
+        String name = original.replace("\\", "/");
+        name = name.substring(name.lastIndexOf('/') + 1);
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isISOControl(c) || c == '<' || c == '>' || c == '"' || c == ':'
+                    || c == '|' || c == '?' || c == '*') continue;
+            sb.append(c);
+        }
+        String result = sb.toString().trim();
+        while (result.startsWith(".")) result = result.substring(1);
+        if (result.isBlank()) return null;
+        if (result.length() > 255) {
+            int dot = result.lastIndexOf('.');
+            String ext = dot > 0 && result.length() - dot <= 10 ? result.substring(dot) : "";
+            result = result.substring(0, 255 - ext.length()) + ext;
+        }
+        return result;
+    }
+
+    private Path chatMediaDir(Long courseId) {
+        return entityDir("chats", courseId).resolve("media");
+    }
+
+    private static UploadKind chatKindOfExtension(String ext) {
+        if (ext == null || ext.isEmpty()) return null;
+        for (UploadKind k : new UploadKind[]{UploadKind.CHAT_IMAGE, UploadKind.CHAT_VIDEO,
+                UploadKind.CHAT_AUDIO, UploadKind.CHAT_FILE}) {
+            if (k.extensions.contains(ext)) return k;
+        }
+        return null;
+    }
+
+    private static String chatMediaTypeOf(UploadKind kind) {
+        return switch (kind) {
+            case CHAT_IMAGE -> "image";
+            case CHAT_VIDEO -> "video";
+            case CHAT_AUDIO -> "audio";
+            default -> "file";
+        };
+    }
+
+    private static String extensionFromContentType(MediaType type) {
+        if (type == null) return null;
+        String mime = (type.getType() + "/" + type.getSubtype()).toLowerCase(Locale.ROOT);
+        return switch (mime) {
+            case "image/jpeg", "image/jpg" -> ".jpg";
+            case "image/png" -> ".png";
+            case "image/webp" -> ".webp";
+            case "image/gif" -> ".gif";
+            case "image/heic", "image/heif" -> ".heic";
+            case "video/mp4" -> ".mp4";
+            case "video/quicktime" -> ".mov";
+            case "video/webm" -> ".webm";
+            case "audio/mpeg", "audio/mp3" -> ".mp3";
+            case "audio/mp4", "audio/x-m4a", "audio/m4a" -> ".m4a";
+            case "audio/aac" -> ".aac";
+            case "audio/ogg" -> ".ogg";
+            case "audio/wav", "audio/x-wav", "audio/wave" -> ".wav";
+            case "audio/opus" -> ".opus";
+            case "audio/webm" -> ".weba";
+            case "application/pdf" -> ".pdf";
+            case "text/plain" -> ".txt";
+            case "application/zip", "application/x-zip-compressed" -> ".zip";
+            case "application/msword" -> ".doc";
+            case "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> ".docx";
+            case "application/vnd.ms-excel" -> ".xls";
+            case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> ".xlsx";
+            case "application/vnd.ms-powerpoint" -> ".ppt";
+            case "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> ".pptx";
+            default -> null;
+        };
     }
 
     // ── Lesson ─────────────────────────────────────────────

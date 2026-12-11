@@ -188,6 +188,7 @@ public class AuthServiceImpl implements AuthService {
                 .token(token)
                 .isGuest(Boolean.TRUE.equals(user.getIsGuest()))
                 .isDefault(Boolean.TRUE.equals(user.getIsDefault()))
+                .avatarUrl(AuthResponse.publicAvatar(user.getAvatarUrl()))
                 .build();
     }
 
