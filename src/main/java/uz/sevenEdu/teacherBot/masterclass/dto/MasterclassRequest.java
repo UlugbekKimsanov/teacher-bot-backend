@@ -10,6 +10,7 @@ public class MasterclassRequest {
     private Long languageId;
     private Long teacherId;
     private String teacherName;
+    private String teacherBio;
     private String scheduledAt;
     private Integer durationMinutes;
 }

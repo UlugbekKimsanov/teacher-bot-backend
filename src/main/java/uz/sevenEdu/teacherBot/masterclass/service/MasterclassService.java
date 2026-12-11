@@ -250,6 +250,7 @@ public class MasterclassService {
                     .languageId(v.languageId)
                     .teacherId(v.teacherId)
                     .teacherName(v.teacherName)
+                    .teacherBio(v.teacherBio)
                     .scheduledAt(v.scheduledAt)
                     .durationMinutes(v.durationMinutes)
                     .status(Masterclass.SCHEDULED)
@@ -272,6 +273,7 @@ public class MasterclassService {
                 m.setLanguageId(v.languageId);
                 m.setTeacherId(v.teacherId);
                 m.setTeacherName(v.teacherName);
+                m.setTeacherBio(v.teacherBio);
                 m.setScheduledAt(v.scheduledAt);
                 m.setDurationMinutes(v.durationMinutes);
                 m.setUpdatedAt(nowUtc());
@@ -456,6 +458,7 @@ public class MasterclassService {
                         .languageFlag(lang == null ? null : lang.getFlagEmoji())
                         .teacherId(m.getTeacherId())
                         .teacherName(teacherName)
+                        .teacherBio(m.getTeacherBio())
                         .teacherAvatarUrl(teacherAvatar)
                         .scheduledAt(iso(m.getScheduledAt()))
                         .durationMinutes(m.getDurationMinutes())
@@ -474,7 +477,8 @@ public class MasterclassService {
     }
 
     private record Validated(String title, String description, Long languageId, Long teacherId,
-                             String teacherName, LocalDateTime scheduledAt, int durationMinutes) {}
+                             String teacherName, String teacherBio, LocalDateTime scheduledAt,
+                             int durationMinutes) {}
 
     private Mono<Validated> validate(MasterclassRequest req) {
         if (req == null) return Mono.error(new BadRequestException("So'rov bo'sh"));
@@ -502,6 +506,11 @@ public class MasterclassService {
         if (teacherName != null && teacherName.length() > 150) {
             return Mono.error(new BadRequestException("Ustoz ismi 150 belgidan oshmasligi kerak"));
         }
+        String teacherBio = req.getTeacherBio() == null || req.getTeacherBio().isBlank()
+                ? null : req.getTeacherBio().trim();
+        if (teacherBio != null && teacherBio.length() > 2000) {
+            return Mono.error(new BadRequestException("Ustoz haqida matn 2000 belgidan oshmasligi kerak"));
+        }
         Mono<Boolean> languageOk = req.getLanguageId() == null
                 ? Mono.just(true)
                 : languageRepository.existsById(req.getLanguageId());
@@ -512,7 +521,7 @@ public class MasterclassService {
             if (!t.getT1()) return Mono.error(new NotFoundException("Til topilmadi"));
             if (!t.getT2()) return Mono.error(new NotFoundException("Ustoz topilmadi"));
             return Mono.just(new Validated(title, description, req.getLanguageId(), req.getTeacherId(),
-                    teacherName, scheduledAt, duration));
+                    teacherName, teacherBio, scheduledAt, duration));
         });
     }
 

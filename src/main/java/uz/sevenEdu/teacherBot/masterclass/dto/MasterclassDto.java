@@ -19,6 +19,7 @@ public class MasterclassDto {
     private String languageFlag;
     private Long teacherId;
     private String teacherName;
+    private String teacherBio;
     private String teacherAvatarUrl;
     private String scheduledAt;
     private Integer durationMinutes;

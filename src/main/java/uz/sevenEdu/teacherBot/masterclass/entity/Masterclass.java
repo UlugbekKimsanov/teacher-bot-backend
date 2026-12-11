@@ -31,6 +31,7 @@ public class Masterclass {
     private String teacherName;
     /** Admin yuklagan ustoz rasmi (storage nisbiy yo'li); bo'lsa ustoz-user avataridan ustun. */
     private String teacherPhoto;
+    private String teacherBio;
     private LocalDateTime scheduledAt;
     private Integer durationMinutes;
     private String status;

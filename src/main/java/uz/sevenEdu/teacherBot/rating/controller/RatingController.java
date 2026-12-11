@@ -7,6 +7,7 @@ import reactor.core.publisher.Mono;
 import uz.sevenEdu.teacherBot.common.response.ApiResponse;
 import uz.sevenEdu.teacherBot.rating.dto.RatingDto;
 import uz.sevenEdu.teacherBot.rating.service.AchievementService;
+import uz.sevenEdu.teacherBot.rating.service.DailySummaryService;
 import uz.sevenEdu.teacherBot.rating.service.RatingService;
 import java.util.List;
 
@@ -16,6 +17,7 @@ import java.util.List;
 public class RatingController {
     private final RatingService ratingService;
     private final AchievementService achievementService;
+    private final DailySummaryService dailySummaryService;
 
     private Long getUserId(Authentication auth) {
         return auth != null ? (Long) auth.getPrincipal() : null;
@@ -58,6 +60,13 @@ public class RatingController {
         if (userId == null) return Mono.just(ApiResponse.ok(RatingDto.StreakDto.builder()
                 .currentStreak(0).longestStreak(0).studiedDays(List.of()).weekDays(List.of(false,false,false,false,false,false,false)).build()));
         return ratingService.getStreak(userId).map(ApiResponse::ok);
+    }
+
+    /** Kunlik xulosa: Toshkent kunining birinchi so'rovida hisoblanadi, kun davomida o'zgarmaydi.
+     *  Mehmon/anonim — saqlanmaydigan nol javob (401/403 emas). */
+    @GetMapping("/daily-summary")
+    public Mono<ApiResponse<RatingDto.DailySummaryDto>> getDailySummary(Authentication auth) {
+        return dailySummaryService.getDailySummary(getUserId(auth)).map(ApiResponse::ok);
     }
 
     @PostMapping("/streak/record")

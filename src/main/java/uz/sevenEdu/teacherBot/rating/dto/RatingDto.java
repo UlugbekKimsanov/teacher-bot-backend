@@ -105,6 +105,20 @@ public class RatingDto {
         private int wordsGoal;
     }
 
+    /** Kunlik xulosa (bosh sahifa streak bloki): Toshkent kuni bo'yicha kuniga bir marta hisoblanadi. */
+    @Data @Builder
+    public static class DailySummaryDto {
+        private String summaryDate;        // ISO (yyyy-MM-dd), Toshkent kuni
+        private int goalAvgPercent;        // oxirgi 30 kun (bugunsiz) maqsad foizi o'rtachasi
+        private int minutesAvg;            // kunlik o'rtacha daqiqa
+        private int minutesGoal;           // joriy kunlik daqiqa maqsadi
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        private Integer masteryAvgPercent; // yakunlangan darslar o'zlashtirishi; dars yo'q bo'lsa null
+        private int daysCounted;
+        private int lessonsCounted;
+        private String computedAt;         // ISO instant (UTC, ...Z)
+    }
+
     /** Faollik (sarflangan vaqt) so'rovi. */
     @Data
     public static class ActivityRequest {
