@@ -57,6 +57,10 @@ public class FileStorageService {
         IMAGE(Set.of(".jpg", ".jpeg", ".png", ".webp", ".gif"), 10L * 1024 * 1024,
                 "Faqat JPG, PNG, WebP yoki GIF rasm qabul qilinadi",
                 "Rasm hajmi 10 MB dan oshmasligi kerak"),
+        /** Ustoz/profil rasmi (masterklass ustozi): GIF'siz, kichikroq limit. */
+        PHOTO(Set.of(".jpg", ".jpeg", ".png", ".webp"), 5L * 1024 * 1024,
+                "Faqat JPG, PNG yoki WebP rasm qabul qilinadi",
+                "Rasm hajmi 5 MB dan oshmasligi kerak"),
         AUDIO(Set.of(".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".opus", ".flac"), 200L * 1024 * 1024,
                 "Faqat audio fayl (MP3, M4A, AAC, WAV, OGG, OPUS, FLAC) qabul qilinadi",
                 "Audio hajmi 200 MB dan oshmasligi kerak"),
@@ -204,6 +208,14 @@ public class FileStorageService {
     /** Kurs background rasmi. Path: courses/{courseId}/bg_{courseId}_{uid}.{ext} */
     public Mono<String> saveCourseBackground(Long courseId, FilePart filePart, String oldPath) {
         return store(filePart, UploadKind.IMAGE, entityDir("courses", courseId), "bg_" + courseId, oldPath);
+    }
+
+    // ── Masterklass ────────────────────────────────────────
+
+    /** Masterklass ustozi rasmi. Path: masterclasses/{id}/teacher_{id}_{uid}.{ext} */
+    public Mono<String> saveMasterclassPhoto(Long masterclassId, FilePart filePart, String oldPath) {
+        return store(filePart, UploadKind.PHOTO, entityDir("masterclasses", masterclassId),
+                "teacher_" + masterclassId, oldPath);
     }
 
     // ── Tanaffus musiqasi ──────────────────────────────────

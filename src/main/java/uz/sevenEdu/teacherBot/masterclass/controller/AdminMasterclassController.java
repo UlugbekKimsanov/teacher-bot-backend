@@ -1,6 +1,7 @@
 package uz.sevenEdu.teacherBot.masterclass.controller;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 import uz.sevenEdu.teacherBot.common.response.ApiResponse;
@@ -80,6 +82,22 @@ public class AdminMasterclassController {
                                                        @RequestBody RecordingRequest req) {
         return masterclassService.requireAdmin(auth)
                 .then(masterclassService.setRecording(id, req == null ? null : req.getRecordingUrl()))
+                .map(ApiResponse::ok);
+    }
+
+    /** Ustoz rasmi (JPG/PNG/WebP, ≤5 MB). Bo'lsa ustoz-user avataridan ustun turadi. */
+    @PostMapping(value = "/{id}/photo", consumes = "multipart/form-data")
+    public Mono<ApiResponse<MasterclassDto>> uploadPhoto(Authentication auth, @PathVariable Long id,
+                                                         @RequestPart("file") FilePart file) {
+        return masterclassService.requireAdmin(auth)
+                .then(masterclassService.setTeacherPhoto(id, file))
+                .map(ApiResponse::ok);
+    }
+
+    @DeleteMapping("/{id}/photo")
+    public Mono<ApiResponse<MasterclassDto>> deletePhoto(Authentication auth, @PathVariable Long id) {
+        return masterclassService.requireAdmin(auth)
+                .then(masterclassService.clearTeacherPhoto(id))
                 .map(ApiResponse::ok);
     }
 

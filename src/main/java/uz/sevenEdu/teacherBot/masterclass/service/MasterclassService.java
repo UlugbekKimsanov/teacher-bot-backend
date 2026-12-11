@@ -1,6 +1,7 @@
 package uz.sevenEdu.teacherBot.masterclass.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -10,6 +11,7 @@ import uz.sevenEdu.teacherBot.common.exception.BadRequestException;
 import uz.sevenEdu.teacherBot.common.exception.ForbiddenException;
 import uz.sevenEdu.teacherBot.common.exception.NotFoundException;
 import uz.sevenEdu.teacherBot.common.exception.UnauthorizedException;
+import uz.sevenEdu.teacherBot.common.service.FileStorageService;
 import uz.sevenEdu.teacherBot.common.util.GuestUtil;
 import uz.sevenEdu.teacherBot.course.entity.Language;
 import uz.sevenEdu.teacherBot.course.repository.LanguageRepository;
@@ -59,6 +61,7 @@ public class MasterclassService {
     private final JitsiService jitsiService;
     private final FcmService fcmService;
     private final MasterclassSubscriptionService subscriptionService;
+    private final FileStorageService fileStorageService;
 
     public MasterclassService(MasterclassRepository masterclassRepository,
                               MasterclassMemberRepository memberRepository,
@@ -66,7 +69,8 @@ public class MasterclassService {
                               LanguageRepository languageRepository,
                               JitsiService jitsiService,
                               FcmService fcmService,
-                              MasterclassSubscriptionService subscriptionService) {
+                              MasterclassSubscriptionService subscriptionService,
+                              FileStorageService fileStorageService) {
         this.masterclassRepository = masterclassRepository;
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
@@ -74,6 +78,7 @@ public class MasterclassService {
         this.jitsiService = jitsiService;
         this.fcmService = fcmService;
         this.subscriptionService = subscriptionService;
+        this.fileStorageService = fileStorageService;
     }
 
     // ── Auth yordamchilari ──────────────────────────────────
@@ -279,11 +284,39 @@ public class MasterclassService {
         return findVisible(id).flatMap(m -> switch (m.getStatus()) {
             case Masterclass.LIVE -> Mono.error(new BadRequestException("Avval masterklassni tugating"));
             case Masterclass.ENDED -> masterclassRepository.deleteById(id)
+                    .then(fileStorageService.deleteStoredFiles(photoPaths(m.getTeacherPhoto())))
                     .then(Mono.fromSupplier(() -> Map.<String, Object>of("deleted", true)));
             default -> masterclassRepository.markCancelled(id, nowUtc()).flatMap(n -> n > 0
                     ? Mono.just(Map.<String, Object>of("deleted", true))
                     : Mono.error(new BadRequestException("Masterklass holati o'zgardi, sahifani yangilang")));
         });
+    }
+
+    /** Ustoz rasmini yuklash/almashtirish (eski fayl muvaffaqiyatdan keyin o'chiriladi). */
+    public Mono<MasterclassDto> setTeacherPhoto(Long id, FilePart file) {
+        return findVisible(id)
+                .flatMap(m -> fileStorageService.saveMasterclassPhoto(id, file, m.getTeacherPhoto())
+                        .flatMap(path -> {
+                            m.setTeacherPhoto(path);
+                            m.setUpdatedAt(nowUtc());
+                            return masterclassRepository.save(m);
+                        }))
+                .flatMap(this::toAdminDto);
+    }
+
+    /** Ustoz rasmini olib tashlash — DTO ustoz-user avatariga (bo'lsa) qaytadi. */
+    public Mono<MasterclassDto> clearTeacherPhoto(Long id) {
+        return findVisible(id).flatMap(m -> {
+            String old = m.getTeacherPhoto();
+            m.setTeacherPhoto(null);
+            m.setUpdatedAt(nowUtc());
+            return masterclassRepository.save(m)
+                    .flatMap(saved -> fileStorageService.deleteStoredFiles(photoPaths(old)).thenReturn(saved));
+        }).flatMap(this::toAdminDto);
+    }
+
+    private static List<String> photoPaths(String path) {
+        return path == null || path.isBlank() ? List.of() : List.of(path);
     }
 
     public Mono<MasterclassDto> start(Long id) {
@@ -412,6 +445,8 @@ public class MasterclassService {
                     if (!full.isEmpty()) teacherName = full;
                     teacherAvatar = AuthResponse.publicAvatar(teacher.getAvatarUrl());
                 }
+                String photo = AuthResponse.publicAvatar(m.getTeacherPhoto());
+                if (photo != null) teacherAvatar = photo;
                 out.add(MasterclassDto.builder()
                         .id(m.getId())
                         .title(m.getTitle())
