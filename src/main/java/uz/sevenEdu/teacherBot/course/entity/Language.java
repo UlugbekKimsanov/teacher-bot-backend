@@ -28,4 +28,6 @@ public class Language {
     private int courseCount;
     @Transient
     private long studentCount;
+    @Transient
+    private long lessonCount;     // tildagi barcha kurslarning darslari soni (mobil karta)
 }

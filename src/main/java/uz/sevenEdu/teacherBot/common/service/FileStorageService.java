@@ -203,6 +203,16 @@ public class FileStorageService {
         return store(filePart, UploadKind.IMAGE, basePath.resolve("ui"), name, oldPath);
     }
 
+    // ── Kurs guruh chati ───────────────────────────────────
+
+    /**
+     * Guruh chati rasmi (kind = "avatar" yoki "background").
+     * Path: chats/{courseId}/{kind}_{courseId}_{uid}.{ext}
+     */
+    public Mono<String> saveChatImage(Long courseId, String kind, FilePart filePart, String oldPath) {
+        return store(filePart, UploadKind.IMAGE, entityDir("chats", courseId), kind + "_" + courseId, oldPath);
+    }
+
     // ── Lesson ─────────────────────────────────────────────
 
     /** Dars videosi (maks. 2 GB). Path: lessons/{lessonId}/video_{lessonId}_{uid}.{ext} */

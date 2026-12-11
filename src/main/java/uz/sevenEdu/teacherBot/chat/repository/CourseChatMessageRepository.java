@@ -24,6 +24,12 @@ public interface CourseChatMessageRepository extends ReactiveCrudRepository<Cour
             """)
     Flux<CourseChatMessage> findLast100ByCourseId(Long courseId);
 
+    /** Har bir kurs guruh chatining eng oxirgi xabari — chatlar ro'yxati uchun. */
+    @Query("SELECT DISTINCT ON (course_id) * FROM course_chat_messages " +
+            "WHERE course_id IN (:courseIds) " +
+            "ORDER BY course_id, created_at DESC, id DESC")
+    Flux<CourseChatMessage> findLastPerCourse(java.util.Collection<Long> courseIds);
+
     @Query("SELECT * FROM course_chat_messages WHERE media_path IS NOT NULL AND created_at < :before")
     Flux<CourseChatMessage> findExpiredMedia(LocalDateTime before);
 

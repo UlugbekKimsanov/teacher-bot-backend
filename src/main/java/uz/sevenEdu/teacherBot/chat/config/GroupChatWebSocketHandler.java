@@ -36,7 +36,7 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
     private final ObjectMapper objectMapper;
 
     // Room key = courseId -> list of sinks
-    private final Map<Long, List<Sinks.Many<ChatMessageDto>>> roomSinks = new ConcurrentHashMap<>();
+    private final Map<Long, List<Sinks.Many<Object>>> roomSinks = new ConcurrentHashMap<>();
 
     @Override
     public Mono<Void> handle(WebSocketSession session) {
@@ -66,6 +66,12 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
                 .defaultIfEmpty(java.util.Optional.empty())
                 .flatMap(roleOpt -> {
                     if (roleOpt.isEmpty()) return session.close();
+                    // Admin barcha guruh chatlarining a'zosi; xabarlari "admin" roli bilan,
+                    // konferensiya boshlay olmaydi (faqat "teacher").
+                    if (ChatService.isAdminRole(roleOpt.get())) {
+                        return chatService.userFullName(userId)
+                                .flatMap(name -> setupSession(session, courseId, userId, "admin", name));
+                    }
                     boolean teacherRole = roleOpt.get() == UserRole.TEACHER;
                     Mono<Boolean> teacherOfCourse = teacherRole
                             ? chatService.isTeacherOfCourse(courseId, userId)
@@ -87,11 +93,11 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
 
     private Mono<Void> setupSession(WebSocketSession session, Long courseId, Long senderId,
                                     String senderRole, String senderName) {
-        Sinks.Many<ChatMessageDto> sink = Sinks.many().multicast().onBackpressureBuffer();
+        Sinks.Many<Object> sink = Sinks.many().multicast().onBackpressureBuffer();
         roomSinks.computeIfAbsent(courseId, k -> new CopyOnWriteArrayList<>()).add(sink);
 
         Flux<ChatMessageDto> history = chatService.getGroupHistory(courseId);
-        Flux<ChatMessageDto> live = sink.asFlux();
+        Flux<Object> live = sink.asFlux();
 
         Flux<WebSocketMessage> outbound = Flux.concat(
                 history.collectList().flatMapMany(list -> {
@@ -111,7 +117,7 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
 
         return Mono.zip(session.send(outbound), inbound)
                 .doFinally(sig -> {
-                    List<Sinks.Many<ChatMessageDto>> sinks = roomSinks.get(courseId);
+                    List<Sinks.Many<Object>> sinks = roomSinks.get(courseId);
                     if (sinks != null) {
                         sinks.remove(sink);
                         if (sinks.isEmpty()) roomSinks.remove(courseId);
@@ -164,10 +170,26 @@ public class GroupChatWebSocketHandler implements WebSocketHandler {
 
     /** Kurs guruh chatidagi barcha ulangan foydalanuvchilarga xabar yuboradi. */
     public void broadcastToRoom(Long courseId, ChatMessageDto msg) {
-        List<Sinks.Many<ChatMessageDto>> sinks = roomSinks.get(courseId);
+        emitToRoom(courseId, msg);
+    }
+
+    /**
+     * Guruh sozlamalari o'zgardi — ulangan barchaga
+     * {"type":"settings","avatarUrl":...,"backgroundUrl":...} yuboriladi.
+     */
+    public void broadcastSettings(Long courseId, String avatarUrl, String backgroundUrl) {
+        Map<String, Object> event = new java.util.LinkedHashMap<>();
+        event.put("type", "settings");
+        event.put("avatarUrl", avatarUrl);
+        event.put("backgroundUrl", backgroundUrl);
+        emitToRoom(courseId, event);
+    }
+
+    private void emitToRoom(Long courseId, Object event) {
+        List<Sinks.Many<Object>> sinks = roomSinks.get(courseId);
         if (sinks != null) {
-            for (Sinks.Many<ChatMessageDto> sink : sinks) {
-                sink.tryEmitNext(msg);
+            for (Sinks.Many<Object> sink : sinks) {
+                sink.tryEmitNext(event);
             }
         }
     }

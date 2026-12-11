@@ -291,13 +291,21 @@ public class ChatService {
     }
 
     /**
-     * Foydalanuvchi kurs a'zosimi: ro'yxatdan o'tgan o'quvchi YOKI shu kursning o'qituvchisi.
+     * Foydalanuvchi kurs a'zosimi: ro'yxatdan o'tgan o'quvchi, admin YOKI shu kursning o'qituvchisi.
      */
     public Mono<Boolean> isMemberOfCourse(Long courseId, Long userId) {
         return userCourseRepository.existsByUserIdAndCourseId(userId, courseId)
                 .flatMap(enrolled -> enrolled
                         ? Mono.just(true)
-                        : isTeacherOfCourse(courseId, userId));
+                        // Admin (ADMIN/HEAD_ADMIN) barcha kurs guruh chatlarining a'zosi
+                        : roleOf(userId).map(ChatService::isAdminRole).defaultIfEmpty(false)
+                                .flatMap(admin -> admin
+                                        ? Mono.just(true)
+                                        : isTeacherOfCourse(courseId, userId)));
+    }
+
+    public static boolean isAdminRole(UserRole role) {
+        return role == UserRole.ADMIN || role == UserRole.HEAD_ADMIN;
     }
 
     /**

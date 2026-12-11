@@ -21,6 +21,7 @@ public class LanguageServiceImpl implements LanguageService {
     private final uz.sevenEdu.teacherBot.course.repository.CourseRepository courseRepository;
     private final uz.sevenEdu.teacherBot.course.repository.UserCourseRepository userCourseRepository;
     private final FileStorageService fileStorageService;
+    private final uz.sevenEdu.teacherBot.lesson.repository.LessonRepository lessonRepository;
 
     @Override
     public Mono<Language> create(String name, String description) {
@@ -61,16 +62,22 @@ public class LanguageServiceImpl implements LanguageService {
                     out.setCourseCount(courses.size());
                     if (courses.isEmpty()) {
                         out.setStudentCount(0);
+                        out.setLessonCount(0);
                         return Mono.just(out);
                     }
                     java.util.List<Long> courseIds = courses.stream()
                             .map(Course::getId).toList();
-                    return userCourseRepository.findByCourseIdIn(courseIds)
+                    Mono<Long> students = userCourseRepository.findByCourseIdIn(courseIds)
                             .map(uc -> uc.getUserId())
                             .distinct()
-                            .count()
-                            .map(studentCount -> {
-                                out.setStudentCount(studentCount);
+                            .count();
+                    Mono<Long> lessons = Flux.fromIterable(courseIds)
+                            .flatMap(lessonRepository::countByCourseId)
+                            .reduce(0L, Long::sum);
+                    return Mono.zip(students, lessons)
+                            .map(t -> {
+                                out.setStudentCount(t.getT1());
+                                out.setLessonCount(t.getT2());
                                 return out;
                             });
                 });
@@ -86,6 +93,7 @@ public class LanguageServiceImpl implements LanguageService {
     private Language resolveImageUrls(Language lang) {
         lang.setFlagImage(fileStorageService.toPublicUrl(lang.getFlagImage()));
         lang.setBackgroundImage(fileStorageService.toPublicUrl(lang.getBackgroundImage()));
+        lang.setCoverImage(fileStorageService.toPublicUrl(lang.getCoverImage()));
         return lang;
     }
 
