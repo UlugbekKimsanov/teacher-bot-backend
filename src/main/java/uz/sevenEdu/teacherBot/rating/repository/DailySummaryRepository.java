@@ -22,14 +22,20 @@ public class DailySummaryRepository {
 
     public record UserInfo(LocalDateTime createdAt, boolean guest) {}
 
-    public record DayPercent(LocalDate date, double percent) {}
+    /** daily_goal_history qatori: foiz + o'sha kungi so'z soni va maqsadlar. */
+    public record DayPercent(LocalDate date, double percent, int wordsDone, int minutesGoal, int wordsGoal) {}
+
+    /** Joriy maqsadlar (yo'q/0 bo'lsa 30/20). */
+    public record GoalSettings(int minutesGoal, int wordsGoal) {}
 
     public record DaySeconds(LocalDate date, int seconds) {}
 
     /** Yakunlangan dars: ballar (0-100, null bo'lishi mumkin) + darsda qaysi bo'limlar MAVJUD. */
     public record CompletedLesson(Integer vocabScore, Integer testScore, Integer exerciseScore,
                                   LocalDateTime completedAt,
-                                  boolean hasVocab, boolean hasTest, boolean hasExercise) {}
+                                  boolean hasVocab, boolean hasTest, boolean hasExercise,
+                                  Long lessonId, String lessonTitle, Integer lessonOrder,
+                                  String courseName, String languageFlag) {}
 
     public Mono<SummaryRow> find(Long userId, LocalDate date) {
         return databaseClient.sql("SELECT user_id, summary_date, goal_avg_percent, minutes_avg, minutes_goal, "
@@ -80,16 +86,19 @@ public class DailySummaryRepository {
                 .one();
     }
 
-    public Mono<Integer> minutesGoal(Long userId) {
-        return databaseClient.sql("SELECT minutes_goal FROM user_goal_settings WHERE user_id = :uid")
+    public Mono<GoalSettings> goalSettings(Long userId) {
+        return databaseClient.sql("SELECT minutes_goal, words_goal FROM user_goal_settings WHERE user_id = :uid")
                 .bind("uid", userId)
-                .map((row, meta) -> java.util.Optional.ofNullable(row.get("minutes_goal", Integer.class)))
+                .map((row, meta) -> new GoalSettings(
+                        positiveOr(row.get("minutes_goal", Integer.class), 30),
+                        positiveOr(row.get("words_goal", Integer.class), 20)))
                 .one()
-                .flatMap(opt -> opt.map(Mono::just).orElseGet(Mono::empty));
+                .defaultIfEmpty(new GoalSettings(30, 20));
     }
 
     public Flux<DayPercent> goalHistory(Long userId, LocalDate from, LocalDate to) {
-        return databaseClient.sql("SELECT history_date, percent FROM daily_goal_history "
+        return databaseClient.sql("SELECT history_date, percent, words_done, minutes_goal, words_goal "
+                        + "FROM daily_goal_history "
                         + "WHERE user_id = :uid AND history_date BETWEEN :f AND :t")
                 .bind("uid", userId)
                 .bind("f", from)
@@ -97,7 +106,10 @@ public class DailySummaryRepository {
                 .map((row, meta) -> {
                     Double p = row.get("percent", Double.class);
                     return new DayPercent(row.get("history_date", LocalDate.class),
-                            p != null ? p : 0.0);
+                            p != null ? p : 0.0,
+                            intOr0(row.get("words_done", Integer.class)),
+                            intOr0(row.get("minutes_goal", Integer.class)),
+                            intOr0(row.get("words_goal", Integer.class)));
                 })
                 .all();
     }
@@ -119,8 +131,14 @@ public class DailySummaryRepository {
         return databaseClient.sql("SELECT ul.vocab_score, ul.test_score, ul.exercise_score, ul.completed_at, "
                         + "EXISTS (SELECT 1 FROM vocabulary v WHERE v.lesson_id = ul.lesson_id) AS has_vocab, "
                         + "EXISTS (SELECT 1 FROM questions q JOIN tests t ON q.test_id = t.id WHERE t.lesson_id = ul.lesson_id) AS has_test, "
-                        + "EXISTS (SELECT 1 FROM exercises e WHERE e.lesson_id = ul.lesson_id) AS has_exercise "
-                        + "FROM user_lessons ul WHERE ul.user_id = :uid AND ul.is_completed = true")
+                        + "EXISTS (SELECT 1 FROM exercises e WHERE e.lesson_id = ul.lesson_id) AS has_exercise, "
+                        + "ul.lesson_id, l.name AS lesson_title, l.order_index AS lesson_order, "
+                        + "c.name AS course_name, lg.flag_emoji AS language_flag "
+                        + "FROM user_lessons ul "
+                        + "LEFT JOIN lessons l ON l.id = ul.lesson_id "
+                        + "LEFT JOIN courses c ON c.id = l.course_id "
+                        + "LEFT JOIN languages lg ON lg.id = c.language_id "
+                        + "WHERE ul.user_id = :uid AND ul.is_completed = true")
                 .bind("uid", userId)
                 .map((row, meta) -> new CompletedLesson(
                         row.get("vocab_score", Integer.class),
@@ -129,8 +147,17 @@ public class DailySummaryRepository {
                         row.get("completed_at", LocalDateTime.class),
                         Boolean.TRUE.equals(row.get("has_vocab", Boolean.class)),
                         Boolean.TRUE.equals(row.get("has_test", Boolean.class)),
-                        Boolean.TRUE.equals(row.get("has_exercise", Boolean.class))))
+                        Boolean.TRUE.equals(row.get("has_exercise", Boolean.class)),
+                        row.get("lesson_id", Long.class),
+                        row.get("lesson_title", String.class),
+                        row.get("lesson_order", Integer.class),
+                        row.get("course_name", String.class),
+                        row.get("language_flag", String.class)))
                 .all();
+    }
+
+    private static int positiveOr(Integer v, int def) {
+        return v != null && v > 0 ? v : def;
     }
 
     private static int intOr0(Integer v) {

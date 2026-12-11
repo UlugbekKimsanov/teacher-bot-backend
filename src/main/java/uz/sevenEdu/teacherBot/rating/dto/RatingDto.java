@@ -52,6 +52,8 @@ public class RatingDto {
         private List<String> studiedDays;
         /** Weekday bitmask [Mon..Sun] — true = studied */
         private List<Boolean> weekDays;
+        /** Cheat kunlar (oxirgi 60 kun, ISO): haftasiga bitta o'tkazib yuborilgan kun streakni uzmaydi. */
+        private List<String> cheatDays;
     }
 
     @Data @Builder
@@ -117,6 +119,57 @@ public class RatingDto {
         private int daysCounted;
         private int lessonsCounted;
         private String computedAt;         // ISO instant (UTC, ...Z)
+    }
+
+    /** GET /rating/daily-summary/details — bosh sahifa halqalari ortidagi tafsilot (saqlanmaydi). */
+    @Data @Builder
+    public static class DailySummaryDetailsDto {
+        private String windowFrom;          // ISO sana (oyna boshi, ro'yxatdan o'tgan kun bilan kesilgan)
+        private String windowTo;            // ISO sana (kecha)
+        private int daysCounted;
+        private int minutesGoal;
+        private int wordsGoal;
+        private int goalAvgPercent;
+        private int totalMinutes;
+        private int minutesAvg;
+        private int cheatDaysCount;         // o'rtachalardan chiqarilgan cheat kunlar soni
+        private List<Day> days;             // oynadagi har kun, o'sish tartibida
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        private Integer masteryAvgPercent;
+        private boolean masteryFromAllTime;
+        private int lessonsCounted;
+        private List<Lesson> lessons;       // yakunlangan darslar, eng yangisi birinchi (max 100)
+
+        @Data @Builder
+        public static class Day {
+            private String date;
+            private int goalPercent;
+            private int minutes;
+            private int words;
+            private int minutesGoal;
+            private int wordsGoal;
+            private boolean cheatDay;       // haftaning birinchi 0 daqiqali kuni — o'rtachaga kirmaydi
+        }
+
+        @Data @Builder
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        public static class Lesson {
+            private Long lessonId;
+            private String lessonTitle;
+            private Integer lessonOrder;
+            private String courseName;
+            private String languageFlag;
+            private String completedAt;     // ISO instant (...Z) yoki null
+            private int masteryPercent;
+            private boolean inAverage;
+            private List<Section> sections; // faqat darsda mavjud (majburiy) bo'limlar
+        }
+
+        @Data @Builder
+        public static class Section {
+            private String type;            // vocab | test | exercise
+            private int score;              // 0-100, null = 0
+        }
     }
 
     /** Faollik (sarflangan vaqt) so'rovi. */

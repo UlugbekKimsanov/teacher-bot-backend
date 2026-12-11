@@ -117,39 +117,45 @@ public class RatingServiceImpl implements RatingService {
         return attendanceRepository.findDistinctDatesByUserId(userId)
                 .collectList()
                 .map(dates -> {
-                    // dates are sorted DESC
+                    LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Tashkent"));
+                    Set<LocalDate> dateSet = new HashSet<>(dates);
+                    List<LocalDate> sorted = new ArrayList<>(dateSet);
+                    sorted.sort(Comparator.naturalOrder());
+
                     int currentStreak = 0;
                     int longestStreak = 0;
-                    int tempStreak = 0;
+                    LocalDate sixtyAgo = today.minusDays(60);
+                    Set<LocalDate> cheatSet = new TreeSet<>();
 
-                    // Calculate current streak (consecutive days ending today or yesterday)
-                    LocalDate today = LocalDate.now();
-                    if (!dates.isEmpty()) {
-                        LocalDate expected = today;
-                        // Allow streak to start from today or yesterday
-                        if (!dates.contains(today) && dates.contains(today.minusDays(1))) {
-                            expected = today.minusDays(1);
-                        }
-                        for (LocalDate d : dates) {
-                            if (d.equals(expected)) {
-                                currentStreak++;
-                                expected = expected.minusDays(1);
-                            } else if (d.isBefore(expected)) {
-                                break;
+                    if (!sorted.isEmpty()) {
+                        LocalDate oldest = sorted.get(0);
+                        // Joriy streak: bugun o'qilgan bo'lsa bugundan, aks holda kechadan (bugun hali tugamagan).
+                        LocalDate start = dateSet.contains(today) ? today : today.minusDays(1);
+                        StreakWalk current = walkBack(dateSet, start, oldest);
+                        currentStreak = current.count();
+                        cheatSet.addAll(current.cheats());
+
+                        // Oxirgi 60 kundagi avvalgi (uzilgan) streaklarni ham bog'lagan cheat kunlar.
+                        LocalDate cursor = current.breakDay().minusDays(1);
+                        while (!cursor.isBefore(sixtyAgo) && !cursor.isBefore(oldest)) {
+                            LocalDate c = cursor;
+                            LocalDate nextStudied = null;
+                            for (int i = sorted.size() - 1; i >= 0; i--) {
+                                if (!sorted.get(i).isAfter(c)) { nextStudied = sorted.get(i); break; }
                             }
+                            if (nextStudied == null || nextStudied.isBefore(sixtyAgo)) break;
+                            StreakWalk w = walkBack(dateSet, nextStudied, oldest);
+                            cheatSet.addAll(w.cheats());
+                            cursor = w.breakDay().minusDays(1);
                         }
-                    }
 
-                    // Calculate longest streak
-                    List<LocalDate> sorted = new ArrayList<>(dates);
-                    sorted.sort(Comparator.naturalOrder());
-                    for (int i = 0; i < sorted.size(); i++) {
-                        if (i == 0 || sorted.get(i).equals(sorted.get(i - 1).plusDays(1))) {
-                            tempStreak++;
-                        } else {
-                            tempStreak = 1;
+                        // Eng uzun streak: har bir uzluksiz blok boshidan oldinga yuramiz (haftasiga 1 cheat).
+                        LocalDate newest = sorted.get(sorted.size() - 1);
+                        for (LocalDate s : sorted) {
+                            if (dateSet.contains(s.minusDays(1))) continue; // blok boshi emas
+                            longestStreak = Math.max(longestStreak, walkForward(dateSet, s, newest));
                         }
-                        longestStreak = Math.max(longestStreak, tempStreak);
+                        longestStreak = Math.max(longestStreak, currentStreak);
                     }
 
                     // Last 30 studied days as ISO strings
@@ -161,19 +167,67 @@ public class RatingServiceImpl implements RatingService {
 
                     // Week days bitmask [Mon..Sun]
                     LocalDate monday = today.with(DayOfWeek.MONDAY);
-                    Set<LocalDate> dateSet = new HashSet<>(dates);
                     List<Boolean> weekDays = new ArrayList<>(7);
                     for (int i = 0; i < 7; i++) {
                         weekDays.add(dateSet.contains(monday.plusDays(i)));
                     }
+
+                    List<String> cheatDays = cheatSet.stream()
+                            .filter(d -> !d.isBefore(sixtyAgo))
+                            .map(LocalDate::toString)
+                            .collect(Collectors.toList());
 
                     return RatingDto.StreakDto.builder()
                             .currentStreak(currentStreak)
                             .longestStreak(longestStreak)
                             .studiedDays(studiedDays)
                             .weekDays(weekDays)
+                            .cheatDays(cheatDays)
                             .build();
                 });
+    }
+
+    /** Orqaga yurish natijasi: o'qilgan kunlar soni, streakni bog'lagan cheat kunlar, uzilgan kun. */
+    private record StreakWalk(int count, List<LocalDate> cheats, LocalDate breakDay) {}
+
+    /**
+     * start'dan orqaga yuradi. O'qilmagan kun — o'z Du–Ya haftasidagi BIRINCHI o'tkazib yuborilgan kun
+     * bo'lsa cheat (streakni bog'laydi, sanoqqa qo'shilmaydi); haftada ikkinchisi — streak uziladi.
+     * Cheat kun faqat undan keyin (orqada) o'qilgan kun topilsa hisobga olinadi.
+     */
+    private static StreakWalk walkBack(Set<LocalDate> studied, LocalDate start, LocalDate oldest) {
+        int count = 0;
+        List<LocalDate> cheats = new ArrayList<>();
+        List<LocalDate> pending = new ArrayList<>();
+        Set<LocalDate> usedWeeks = new HashSet<>();
+        LocalDate d = start;
+        while (!d.isBefore(oldest)) {
+            if (studied.contains(d)) {
+                count++;
+                cheats.addAll(pending);
+                pending.clear();
+            } else if (!usedWeeks.add(d.with(DayOfWeek.MONDAY))) {
+                break;
+            } else {
+                pending.add(d);
+            }
+            d = d.minusDays(1);
+        }
+        return new StreakWalk(count, cheats, d);
+    }
+
+    /** start'dan oldinga (newest'gacha) xuddi shu qoida bilan streak uzunligi. */
+    private static int walkForward(Set<LocalDate> studied, LocalDate start, LocalDate newest) {
+        int count = 0;
+        Set<LocalDate> usedWeeks = new HashSet<>();
+        for (LocalDate d = start; !d.isAfter(newest); d = d.plusDays(1)) {
+            if (studied.contains(d)) {
+                count++;
+            } else if (!usedWeeks.add(d.with(DayOfWeek.MONDAY))) {
+                break;
+            }
+        }
+        return count;
     }
 
     @Override

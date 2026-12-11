@@ -58,7 +58,7 @@ public class RatingController {
     public Mono<ApiResponse<RatingDto.StreakDto>> getStreak(Authentication auth) {
         Long userId = getUserId(auth);
         if (userId == null) return Mono.just(ApiResponse.ok(RatingDto.StreakDto.builder()
-                .currentStreak(0).longestStreak(0).studiedDays(List.of()).weekDays(List.of(false,false,false,false,false,false,false)).build()));
+                .currentStreak(0).longestStreak(0).studiedDays(List.of()).weekDays(List.of(false,false,false,false,false,false,false)).cheatDays(List.of()).build()));
         return ratingService.getStreak(userId).map(ApiResponse::ok);
     }
 
@@ -67,6 +67,12 @@ public class RatingController {
     @GetMapping("/daily-summary")
     public Mono<ApiResponse<RatingDto.DailySummaryDto>> getDailySummary(Authentication auth) {
         return dailySummaryService.getDailySummary(getUserId(auth)).map(ApiResponse::ok);
+    }
+
+    /** Halqalar tafsiloti — /daily-summary bilan bir xil oyna va formulalar; har so'rovda hisoblanadi. */
+    @GetMapping("/daily-summary/details")
+    public Mono<ApiResponse<RatingDto.DailySummaryDetailsDto>> getDailySummaryDetails(Authentication auth) {
+        return dailySummaryService.getDetails(getUserId(auth)).map(ApiResponse::ok);
     }
 
     @PostMapping("/streak/record")
