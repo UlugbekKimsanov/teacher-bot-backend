@@ -45,6 +45,11 @@ public class ChatListController {
         return userId(auth).flatMap(uid -> chatListService.getSettings(courseId, uid)).map(ApiResponse::ok);
     }
 
+    @GetMapping("/group/{courseId}/members")
+    public Mono<ApiResponse<java.util.Map<String, Object>>> members(Authentication auth, @PathVariable Long courseId) {
+        return userId(auth).flatMap(uid -> chatListService.members(courseId, uid)).map(ApiResponse::ok);
+    }
+
     @PostMapping(value = "/group/{courseId}/avatar", consumes = "multipart/form-data")
     public Mono<ApiResponse<ChatSettingsDto>> uploadAvatar(Authentication auth, @PathVariable Long courseId,
                                                            @RequestPart("file") FilePart file) {

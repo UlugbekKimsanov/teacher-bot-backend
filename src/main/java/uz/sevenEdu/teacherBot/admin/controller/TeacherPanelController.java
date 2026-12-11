@@ -7,8 +7,12 @@ import reactor.core.publisher.Mono;
 import uz.sevenEdu.teacherBot.chat.dto.ChatMessageDto;
 import uz.sevenEdu.teacherBot.chat.entity.ChatMessage;
 import uz.sevenEdu.teacherBot.chat.repository.ChatMessageRepository;
+import uz.sevenEdu.teacherBot.chat.repository.ConferenceParticipantRepository;
+import uz.sevenEdu.teacherBot.chat.repository.CourseChatMessageRepository;
 import uz.sevenEdu.teacherBot.chat.service.ChatService;
 import uz.sevenEdu.teacherBot.common.exception.ForbiddenException;
+import uz.sevenEdu.teacherBot.common.exception.NotFoundException;
+import uz.sevenEdu.teacherBot.common.exception.UnauthorizedException;
 import uz.sevenEdu.teacherBot.common.response.ApiResponse;
 import uz.sevenEdu.teacherBot.common.security.RoleGuard;
 import uz.sevenEdu.teacherBot.common.util.GuestUtil;
@@ -23,6 +27,7 @@ import uz.sevenEdu.teacherBot.lesson.repository.LessonRepository;
 import uz.sevenEdu.teacherBot.lesson.repository.TeacherQuestionRepository;
 import uz.sevenEdu.teacherBot.lesson.repository.UserLessonRepository;
 import uz.sevenEdu.teacherBot.user.entity.BaseUser;
+import uz.sevenEdu.teacherBot.user.enums.UserRole;
 import uz.sevenEdu.teacherBot.user.repository.UserRepository;
 
 import java.util.*;
@@ -50,6 +55,8 @@ public class TeacherPanelController {
     private final ChatMessageRepository chatMessageRepository;
     private final ChatService chatService;
     private final RoleGuard roleGuard;
+    private final CourseChatMessageRepository courseChatMessageRepository;
+    private final ConferenceParticipantRepository conferenceParticipantRepository;
 
     // ── Dashboard ──────────────────────────────────────────────
 
@@ -243,6 +250,66 @@ public class TeacherPanelController {
                 .flatMap(allowed -> allowed
                         ? chatService.getHistory(courseId, studentId).collectList().map(ApiResponse::ok)
                         : Mono.error(new ForbiddenException("Bu kurs sizga biriktirilmagan")));
+    }
+
+    // ── Conference attendance ──────────────────────────────────
+
+    /**
+     * Konferensiya davomati: qo'shilgan o'quvchilar ro'yxati (joinedAt bo'yicha).
+     * Ruxsat: ADMIN/HEAD_ADMIN yoki shu konferensiya kursining ustozi. 403 faqat haqiqiy
+     * begonalarga qaytadi (web interceptor 403 da logout qiladi).
+     */
+    @GetMapping("/conference/{messageId}/participants")
+    public Mono<ApiResponse<Map<String, Object>>> conferenceParticipants(Authentication auth,
+                                                                       @PathVariable Long messageId) {
+        if (auth == null || !(auth.getPrincipal() instanceof Long userId)) {
+            return Mono.error(new UnauthorizedException("Avtorizatsiya talab qilinadi"));
+        }
+        return chatService.roleOf(userId)
+                .switchIfEmpty(Mono.error(new UnauthorizedException("Avtorizatsiya talab qilinadi")))
+                .flatMap(role -> {
+                    boolean admin = ChatService.isAdminRole(role);
+                    if (!admin && role != UserRole.TEACHER) {
+                        return Mono.error(new ForbiddenException("Faqat ustoz uchun"));
+                    }
+                    return courseChatMessageRepository.findById(messageId)
+                            .filter(m -> "conference".equals(m.getMessageType()))
+                            .switchIfEmpty(Mono.error(new NotFoundException("Konferensiya topilmadi")))
+                            .flatMap(m -> (admin ? Mono.just(true) : chatService.isTeacherOfCourse(m.getCourseId(), userId))
+                                    .flatMap(ok -> ok
+                                            ? buildParticipants(m)
+                                            : Mono.error(new ForbiddenException("Bu kurs sizga biriktirilmagan"))));
+                })
+                .map(ApiResponse::ok);
+    }
+
+    private Mono<Map<String, Object>> buildParticipants(uz.sevenEdu.teacherBot.chat.entity.CourseChatMessage m) {
+        return conferenceParticipantRepository.findByMessageId(m.getId()).collectList().map(list -> {
+            java.time.LocalDateTime start = m.getConferenceStartAt() != null ? m.getConferenceStartAt() : m.getCreatedAt();
+            java.time.LocalDateTime end = m.getConferenceEndedAt();
+            Long duration = (start != null && end != null)
+                    ? Math.max(0L, java.time.Duration.between(start, end).toMinutes())
+                    : null;
+            List<Map<String, Object>> participants = new ArrayList<>();
+            for (ConferenceParticipantRepository.Participant p : list) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("userId", p.userId());
+                String name = ((p.firstName() != null ? p.firstName().trim() : "") + " "
+                        + (p.lastName() != null ? p.lastName().trim() : "")).trim();
+                row.put("name", name.isEmpty() ? "Foydalanuvchi" : name);
+                row.put("joinedAt", p.joinedAt() != null ? p.joinedAt().toString() : null);
+                participants.add(row);
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("messageId", m.getId());
+            data.put("courseId", m.getCourseId());
+            data.put("startAt", start != null ? start.toString() : null);
+            data.put("endedAt", end != null ? end.toString() : null);
+            data.put("durationMinutes", duration);
+            data.put("count", participants.size());
+            data.put("participants", participants);
+            return data;
+        });
     }
 
     /**

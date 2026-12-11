@@ -9,6 +9,7 @@ import uz.sevenEdu.teacherBot.chat.entity.ChatMessage;
 import uz.sevenEdu.teacherBot.chat.entity.CourseChatMessage;
 import uz.sevenEdu.teacherBot.chat.repository.ChatMessageRepository;
 import uz.sevenEdu.teacherBot.chat.repository.CourseChatMessageRepository;
+import uz.sevenEdu.teacherBot.chat.repository.ConferenceParticipantRepository;
 import uz.sevenEdu.teacherBot.chat.repository.CourseTeacherRepository;
 import uz.sevenEdu.teacherBot.common.service.FileStorageService;
 import uz.sevenEdu.teacherBot.course.repository.UserCourseRepository;
@@ -43,6 +44,7 @@ public class ChatService {
     private final uz.sevenEdu.teacherBot.course.repository.CourseRepository courseRepository;
     private final uz.sevenEdu.teacherBot.course.repository.LanguageRepository languageRepository;
     private final JitsiService jitsiService;
+    private final ConferenceParticipantRepository conferenceParticipantRepository;
 
     // ═══════════════════════════════════════════════════════
     // SHAXSIY CHAT (o'quvchi ↔ o'qituvchi)
@@ -197,8 +199,58 @@ public class ChatService {
 
     public Flux<ChatMessageDto> getGroupHistory(Long courseId) {
         // Faqat oxirgi 100 ta xabar — WS ulanishida butun tarix yuborilmaydi
+        // Konferensiya qatnashchilari soni bitta guruhlangan so'rov bilan qo'shiladi (N+1 emas)
         return courseChatMessageRepository.findLast100ByCourseId(courseId)
-                .map(this::toGroupDto);
+                .map(this::toGroupDto)
+                .collectList()
+                .flatMapMany(list -> {
+                    List<Long> confIds = list.stream()
+                            .filter(d -> "conference".equals(d.getMessageType()) && d.getId() != null)
+                            .map(ChatMessageDto::getId)
+                            .toList();
+                    if (confIds.isEmpty()) return Flux.fromIterable(list);
+                    return conferenceParticipantRepository.countByMessageIds(confIds)
+                            .flatMapMany(counts -> {
+                                for (ChatMessageDto d : list) {
+                                    if ("conference".equals(d.getMessageType())) {
+                                        d.setParticipantCount(counts.getOrDefault(d.getId(), 0));
+                                    }
+                                }
+                                return Flux.fromIterable(list);
+                            });
+                });
+    }
+
+    /** Bitta konferensiya xabari DTO'si — qatnashchilar soni bilan. */
+    private Mono<ChatMessageDto> toGroupDtoWithCount(CourseChatMessage m) {
+        ChatMessageDto dto = toGroupDto(m);
+        if (!"conference".equals(dto.getMessageType()) || dto.getId() == null) return Mono.just(dto);
+        return conferenceParticipantRepository.countByMessageId(dto.getId())
+                .map(count -> {
+                    dto.setParticipantCount(count);
+                    return dto;
+                });
+    }
+
+    /** O'quvchining konferensiyaga qo'shilganini yozadi (takroriy qo'shilish — bitta qator). */
+    public Mono<Void> recordConferenceParticipant(Long messageId, Long userId) {
+        return conferenceParticipantRepository.addParticipant(messageId, userId);
+    }
+
+    /**
+     * Kursning barcha faol konferensiyalarini tugatadi: conferenceActive=false, pinned=false,
+     * conferenceEndedAt=now. Har bir yangilangan xabar DTO'si qaytadi (xonaga tarqatish uchun).
+     */
+    public Flux<ChatMessageDto> endActiveConferences(Long courseId) {
+        LocalDateTime now = LocalDateTime.now();
+        return courseChatMessageRepository.findActiveConferences(courseId)
+                .concatMap(conf -> {
+                    conf.setConferenceActive(false);
+                    conf.setPinned(false);
+                    if (conf.getConferenceEndedAt() == null) conf.setConferenceEndedAt(now);
+                    conf.setText("📹 Konferensiya tugadi");
+                    return courseChatMessageRepository.save(conf).flatMap(this::toGroupDtoWithCount);
+                });
     }
 
     public Mono<ChatMessageDto> saveGroupMessage(Long courseId, Long senderId, String senderRole,
@@ -226,13 +278,13 @@ public class ChatService {
 
     /**
      * Ustoz kurs guruh chatida yangi video konferensiya boshlaydi.
-     * Avval o'sha kursning barcha faol konferensiyalari faolsizlantiriladi,
-     * so'ng noyob Jitsi xona linki bilan pinned konferensiya xabari yaratiladi.
+     * Avval o'sha kursning barcha faol konferensiyalari tugatiladi (ended_at=now) — ular ham
+     * qaytariladi (xonaga tarqatish uchun), so'ng noyob Jitsi xona linki bilan pinned
+     * konferensiya xabari yaratiladi (oxirgi element).
      */
-    public Mono<ChatMessageDto> startConference(Long courseId, Long senderId, String senderName,
+    public Flux<ChatMessageDto> startConference(Long courseId, Long senderId, String senderName,
                                                 String note, String scheduledAt) {
-        return courseChatMessageRepository.deactivateActiveConferences(courseId)
-                .then(Mono.defer(() -> {
+        return Flux.concat(endActiveConferences(courseId), Mono.defer(() -> {
                     String room = "OazisCourse" + courseId + "-"
                             + java.util.UUID.randomUUID().toString().substring(0, 8);
                     // JaaS sozlangan bo'lsa 8x8.vc xonasi (ustoz JWT bilan moderator), aks holda meet.jit.si
@@ -263,31 +315,24 @@ public class ChatService {
                             .conferenceStartAt(startAt)
                             .createdAt(LocalDateTime.now())
                             .build();
-                    return courseChatMessageRepository.save(msg).map(this::toGroupDto);
+                    return courseChatMessageRepository.save(msg).flatMap(this::toGroupDtoWithCount);
                 }));
     }
 
     /**
-     * Ustoz faol konferensiyani tugatadi. Faol konferensiya topilsa
-     * conferenceActive=false, pinned=false qilib yangilanadi va DTO qaytariladi.
-     * Faol konferensiya bo'lmasa Mono.empty().
+     * Ustoz faol konferensiyani tugatadi: conferenceActive=false, pinned=false,
+     * conferenceEndedAt=now qilib yangilanadi va DTO(lar) qaytariladi.
+     * Faol konferensiya bo'lmasa bo'sh.
      */
-    public Mono<ChatMessageDto> endConference(Long courseId, Long senderId, String senderName) {
-        return courseChatMessageRepository
-                .findFirstByCourseIdAndConferenceActiveTrueAndMessageType(courseId, "conference")
-                .flatMap(conf -> {
-                    conf.setConferenceActive(false);
-                    conf.setPinned(false);
-                    conf.setText("📹 Konferensiya tugadi");
-                    return courseChatMessageRepository.save(conf).map(this::toGroupDto);
-                });
+    public Flux<ChatMessageDto> endConference(Long courseId, Long senderId, String senderName) {
+        return endActiveConferences(courseId);
     }
 
     /** Kursning hozirgi faol konferensiyasini qaytaradi (bo'lmasa Mono.empty()). */
     public Mono<ChatMessageDto> getActiveConference(Long courseId) {
         return courseChatMessageRepository
                 .findFirstByCourseIdAndConferenceActiveTrueAndMessageType(courseId, "conference")
-                .map(this::toGroupDto);
+                .flatMap(this::toGroupDtoWithCount);
     }
 
     /**
@@ -368,6 +413,8 @@ public class ChatService {
                 .conferenceActive(m.getConferenceActive() != null ? m.getConferenceActive() : false)
                 .conferenceStartAt(m.getConferenceStartAt() != null ? m.getConferenceStartAt().toString() : null)
                 .conferenceHostJoined(m.getConferenceHostJoinedAt() != null)
+                .conferenceEndedAt(m.getConferenceEndedAt() != null ? m.getConferenceEndedAt().toString() : null)
+                .participantCount("conference".equals(m.getMessageType()) ? 0 : null)
                 .build();
     }
 
@@ -378,6 +425,6 @@ public class ChatService {
     public Mono<ChatMessageDto> markConferenceHostJoined(CourseChatMessage m) {
         if (m.getConferenceHostJoinedAt() != null) return Mono.empty();
         m.setConferenceHostJoinedAt(LocalDateTime.now());
-        return courseChatMessageRepository.save(m).map(this::toGroupDto);
+        return courseChatMessageRepository.save(m).flatMap(this::toGroupDtoWithCount);
     }
 }

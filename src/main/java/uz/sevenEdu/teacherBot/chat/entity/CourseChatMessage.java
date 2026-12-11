@@ -27,5 +27,6 @@ public class CourseChatMessage {
     private Boolean conferenceActive;
     private LocalDateTime conferenceStartAt;
     private LocalDateTime conferenceHostJoinedAt; // ustoz kirgan vaqt (null — hali kirmagan)
+    private LocalDateTime conferenceEndedAt; // tugagan vaqt (null — faol yoki eski tugagan)
     private LocalDateTime createdAt;
 }

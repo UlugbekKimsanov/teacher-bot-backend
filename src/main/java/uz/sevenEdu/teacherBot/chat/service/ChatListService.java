@@ -50,6 +50,7 @@ public class ChatListService {
     private final CourseChatSettingsRepository settingsRepository;
     private final FileStorageService fileStorageService;
     private final GroupChatWebSocketHandler groupChat;
+    private final uz.sevenEdu.teacherBot.user.repository.UserRepository userRepository;
 
     // ═══════════════════════════════════════════════════════
     // Chatlar ro'yxati
@@ -169,9 +170,8 @@ public class ChatListService {
         if (s != null && s.getAvatarImage() != null && !s.getAvatarImage().isBlank()) {
             return fileStorageService.toPublicUrl(s.getAvatarImage());
         }
-        if (c.getCoverImage() != null && !c.getCoverImage().isBlank()) {
-            return fileStorageService.toPublicUrl(c.getCoverImage());
-        }
+        // Kurs muqovasi ishlatilmaydi — rasmni faqat admin/ustoz o'rnatadi;
+        // bo'sh bo'lsa klient gradient + ikonka + bayroqcha ko'rsatadi.
         return null;
     }
 
@@ -250,5 +250,63 @@ public class ChatListService {
                 .backgroundUrl(fileStorageService.toPublicUrl(s.getBackgroundImage()))
                 .canEdit(canEdit)
                 .build());
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // Guruh a'zolari (chat ichida guruh nomiga bosilganda)
+    // ═══════════════════════════════════════════════════════
+
+    /** Tartib: ustozlar, adminlar, so'ng o'quvchilar (ism bo'yicha). Faqat a'zolar ko'ra oladi. */
+    public Mono<Map<String, Object>> members(Long courseId, Long userId) {
+        return requireCourse(courseId).flatMap(course -> chatService.isMemberOfCourse(courseId, userId)
+                .flatMap(member -> {
+                    if (!member) return Mono.error(new ForbiddenException("Siz bu kurs a'zosi emassiz"));
+                    Mono<List<Map<String, Object>>> teachers = chatService.teacherIdsOfCourse(courseId)
+                            .collectList()
+                            .flatMapMany(userRepository::findAllById)
+                            .map(u -> memberDto(u, "teacher"))
+                            .collectList();
+                    Mono<List<Map<String, Object>>> admins = Flux.concat(
+                                    userRepository.findByRole(UserRole.ADMIN.name()),
+                                    userRepository.findByRole(UserRole.HEAD_ADMIN.name()))
+                            .map(u -> memberDto(u, "admin"))
+                            .collectList();
+                    Mono<List<Map<String, Object>>> students = userCourseRepository.findByCourseId(courseId)
+                            .map(UserCourse::getUserId)
+                            .filter(id -> !GuestUtil.isGuest(id))
+                            .distinct()
+                            .collectList()
+                            .flatMapMany(userRepository::findAllById)
+                            .filter(u -> !Boolean.TRUE.equals(u.getIsGuest()))
+                            .map(u -> memberDto(u, "student"))
+                            .collectList();
+                    return Mono.zip(teachers, admins, students).map(t -> {
+                        java.util.LinkedHashMap<Long, Map<String, Object>> all = new java.util.LinkedHashMap<>();
+                        Comparator<Map<String, Object>> byName = Comparator.comparing(
+                                m -> String.valueOf(m.get("name")).toLowerCase(java.util.Locale.ROOT));
+                        for (List<Map<String, Object>> part : List.of(t.getT1(), t.getT2(), t.getT3())) {
+                            part.stream().sorted(byName)
+                                    .forEach(m -> all.putIfAbsent((Long) m.get("id"), m));
+                        }
+                        Map<String, Object> out = new java.util.LinkedHashMap<>();
+                        out.put("courseId", courseId);
+                        out.put("count", all.size());
+                        out.put("members", new ArrayList<>(all.values()));
+                        return out;
+                    });
+                }));
+    }
+
+    private Map<String, Object> memberDto(uz.sevenEdu.teacherBot.user.entity.BaseUser u, String role) {
+        String first = u.getFirstName() == null ? "" : u.getFirstName().trim();
+        String last = u.getLastName() == null ? "" : u.getLastName().trim();
+        String name = (first + " " + last).trim();
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("id", u.getId());
+        m.put("name", name.isEmpty() ? "Foydalanuvchi" : name);
+        m.put("role", role);
+        m.put("avatarUrl", u.getAvatarUrl() == null || u.getAvatarUrl().isBlank()
+                ? null : fileStorageService.toPublicUrl(u.getAvatarUrl()));
+        return m;
     }
 }

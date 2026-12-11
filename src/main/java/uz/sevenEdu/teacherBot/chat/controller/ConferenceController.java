@@ -17,6 +17,7 @@ import uz.sevenEdu.teacherBot.common.exception.ForbiddenException;
 import uz.sevenEdu.teacherBot.common.exception.NotFoundException;
 import uz.sevenEdu.teacherBot.common.exception.UnauthorizedException;
 import uz.sevenEdu.teacherBot.common.response.ApiResponse;
+import uz.sevenEdu.teacherBot.common.util.GuestUtil;
 import uz.sevenEdu.teacherBot.user.repository.UserRepository;
 
 import java.util.Map;
@@ -72,14 +73,22 @@ public class ConferenceController {
                                         .then()
                                     : Mono.empty();
                             return markHost.then(userRepository.findById(userId)).flatMap(u -> {
-                                String name = ((u.getFirstName() == null ? "" : u.getFirstName()) + " "
-                                        + (u.getLastName() == null ? "" : u.getLastName())).trim();
-                                String url = jitsiService.joinUrl(m.getConferenceUrl(), userId, name,
-                                        u.getEmail(), teacher);
-                                return Mono.just(Map.<String, Object>of(
-                                        "url", url,
-                                        "moderator", teacher,
-                                        "jaas", jitsiService.isJaas()));
+                                // Davomat: faqat o'quvchilar hisoblanadi (ustoz/admin/mehmon emas);
+                                // takroriy kirishda ham bitta qator (ON CONFLICT DO NOTHING).
+                                Mono<Void> attendance = !teacher && u.getRole() == UserRole.STUDENT
+                                        && !GuestUtil.isGuest(userId)
+                                        ? chatService.recordConferenceParticipant(m.getId(), userId)
+                                        : Mono.empty();
+                                return attendance.then(Mono.fromCallable(() -> {
+                                    String name = ((u.getFirstName() == null ? "" : u.getFirstName()) + " "
+                                            + (u.getLastName() == null ? "" : u.getLastName())).trim();
+                                    String url = jitsiService.joinUrl(m.getConferenceUrl(), userId, name,
+                                            u.getEmail(), teacher);
+                                    return Map.<String, Object>of(
+                                            "url", url,
+                                            "moderator", teacher,
+                                            "jaas", jitsiService.isJaas());
+                                }));
                             });
                         });
                     });

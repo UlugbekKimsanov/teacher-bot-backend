@@ -35,8 +35,14 @@ public interface CourseChatMessageRepository extends ReactiveCrudRepository<Cour
 
     Mono<CourseChatMessage> findFirstByCourseIdAndConferenceActiveTrueAndMessageType(Long courseId, String messageType);
 
+    /** Kursning hali faol barcha konferensiyalari (odatda bitta). */
+    @Query("SELECT * FROM course_chat_messages WHERE course_id = :courseId " +
+            "AND message_type = 'conference' AND conference_active = true ORDER BY created_at ASC")
+    Flux<CourseChatMessage> findActiveConferences(Long courseId);
+
     @Modifying
-    @Query("UPDATE course_chat_messages SET conference_active = false, pinned = false " +
+    @Query("UPDATE course_chat_messages SET conference_active = false, pinned = false, " +
+            "conference_ended_at = COALESCE(conference_ended_at, NOW()) " +
             "WHERE course_id = :courseId AND message_type = 'conference' AND conference_active = true")
     Mono<Integer> deactivateActiveConferences(Long courseId);
 }

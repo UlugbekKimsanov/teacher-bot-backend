@@ -27,4 +27,6 @@ public class ChatMessageDto {
     private Boolean conferenceActive;
     private String conferenceStartAt;
     private Boolean conferenceHostJoined; // ustoz kirdimi — o'quvchi tugmasi shunga qarab ochiladi
+    private String conferenceEndedAt; // konferensiya tugagan vaqt (ISO) yoki null
+    private Integer participantCount; // qo'shilgan o'quvchilar soni (faqat konferensiya xabarlarida)
 }
