@@ -118,7 +118,7 @@ public class DailySummaryRepository {
     public Flux<CompletedLesson> completedLessons(Long userId) {
         return databaseClient.sql("SELECT ul.vocab_score, ul.test_score, ul.exercise_score, ul.completed_at, "
                         + "EXISTS (SELECT 1 FROM vocabulary v WHERE v.lesson_id = ul.lesson_id) AS has_vocab, "
-                        + "EXISTS (SELECT 1 FROM questions q WHERE q.lesson_id = ul.lesson_id) AS has_test, "
+                        + "EXISTS (SELECT 1 FROM questions q JOIN tests t ON q.test_id = t.id WHERE t.lesson_id = ul.lesson_id) AS has_test, "
                         + "EXISTS (SELECT 1 FROM exercises e WHERE e.lesson_id = ul.lesson_id) AS has_exercise "
                         + "FROM user_lessons ul WHERE ul.user_id = :uid AND ul.is_completed = true")
                 .bind("uid", userId)
