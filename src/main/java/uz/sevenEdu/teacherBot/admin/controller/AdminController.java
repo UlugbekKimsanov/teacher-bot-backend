@@ -894,6 +894,62 @@ public class AdminController {
         );
     }
 
+    /** Til kartasi muqovasini yuklash (mobil "Tillar" ro'yxatida 16:9 ko'rinadi). */
+    @PostMapping(value = "/languages/{id}/upload-cover", consumes = "multipart/form-data")
+    public Mono<ApiResponse<Language>> uploadLanguageCover(Authentication auth, @PathVariable Long id,
+                                                           @RequestPart("file") FilePart file) {
+        return requireAdmin(auth).then(
+            languageRepository.findById(id)
+                .switchIfEmpty(Mono.error(new NotFoundException("Til topilmadi")))
+                .flatMap(lang -> fileStorageService.saveLanguageImage(
+                                lang.getName(), lang.getId(),
+                                uz.sevenEdu.teacherBot.common.enums.LanguageFileType.COVER,
+                                file, lang.getCoverImage())
+                    .flatMap(path -> {
+                        lang.setCoverImage(path);
+                        return languageRepository.save(lang);
+                    }))
+                .map(ApiResponse::ok)
+        );
+    }
+
+    /** Til kartasi muqovasini olib tashlash (karta til gradienti + bayroqqa qaytadi). */
+    @DeleteMapping("/languages/{id}/cover")
+    public Mono<ApiResponse<Language>> deleteLanguageCover(Authentication auth, @PathVariable Long id) {
+        return requireAdmin(auth).then(
+            languageRepository.findById(id)
+                .switchIfEmpty(Mono.error(new NotFoundException("Til topilmadi")))
+                .flatMap(lang -> {
+                    String old = lang.getCoverImage();
+                    lang.setCoverImage(null);
+                    return languageRepository.save(lang)
+                            .flatMap(saved -> fileStorageService.deleteStoredFiles(pathsOf(old)).thenReturn(saved));
+                })
+                .map(ApiResponse::ok)
+        );
+    }
+
+    /** Til kartasidagi qisqa tavsif (bo'sh — tavsif ko'rsatilmaydi). */
+    @PatchMapping("/languages/{id}/description")
+    public Mono<ApiResponse<Language>> updateLanguageDescription(Authentication auth, @PathVariable Long id,
+                                                                 @RequestBody java.util.Map<String, String> body) {
+        String raw = body == null ? null : body.get("description");
+        String desc = raw == null || raw.isBlank() ? null : raw.trim();
+        if (desc != null && desc.length() > 300) {
+            return Mono.error(new uz.sevenEdu.teacherBot.common.exception.BadRequestException(
+                    "Tavsif 300 belgidan oshmasin"));
+        }
+        return requireAdmin(auth).then(
+            languageRepository.findById(id)
+                .switchIfEmpty(Mono.error(new NotFoundException("Til topilmadi")))
+                .flatMap(lang -> {
+                    lang.setDescription(desc);
+                    return languageRepository.save(lang);
+                })
+                .map(ApiResponse::ok)
+        );
+    }
+
     // ── Course Teachers ─────────────────────────────────────────
 
     @GetMapping("/courses/{courseId}/teachers")

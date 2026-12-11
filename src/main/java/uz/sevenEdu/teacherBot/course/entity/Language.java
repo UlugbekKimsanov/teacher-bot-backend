@@ -19,6 +19,7 @@ public class Language {
     private String name;
     private String backgroundImage;
     private String flagImage;
+    private String coverImage;    // til kartasi muqovasi (16:9), admin yuklaydi
     private String description;
     private String flagEmoji;
     private Boolean enabled;

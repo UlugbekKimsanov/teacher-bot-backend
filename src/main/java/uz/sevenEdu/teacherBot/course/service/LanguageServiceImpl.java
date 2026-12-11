@@ -94,14 +94,18 @@ public class LanguageServiceImpl implements LanguageService {
         return languageRepository.findById(id)
                 .switchIfEmpty(Mono.error(new NotFoundException("Til topilmadi")))
                 .flatMap(lang -> {
-                    String oldPath = fileType == LanguageFileType.FLAG ? lang.getFlagImage() : lang.getBackgroundImage();
+                    String oldPath = switch (fileType) {
+                        case FLAG -> lang.getFlagImage();
+                        case COVER -> lang.getCoverImage();
+                        case BACKGROUND -> lang.getBackgroundImage();
+                    };
                     return fileStorageService
                             .saveLanguageImage(lang.getName(), lang.getId(), fileType, filePart, oldPath)
                             .flatMap(path -> {
-                                if (fileType == LanguageFileType.FLAG) {
-                                    lang.setFlagImage(path);
-                                } else {
-                                    lang.setBackgroundImage(path);
+                                switch (fileType) {
+                                    case FLAG -> lang.setFlagImage(path);
+                                    case COVER -> lang.setCoverImage(path);
+                                    case BACKGROUND -> lang.setBackgroundImage(path);
                                 }
                                 return languageRepository.save(lang);
                             });
