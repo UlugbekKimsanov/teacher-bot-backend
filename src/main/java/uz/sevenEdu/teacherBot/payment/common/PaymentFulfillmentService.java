@@ -39,6 +39,7 @@ public class PaymentFulfillmentService {
     private final uz.sevenEdu.teacherBot.course.repository.CourseGiftBookRepository courseGiftBookRepository;
     private final uz.sevenEdu.teacherBot.books.repository.UserBookRepository userBookRepository;
     private final uz.sevenEdu.teacherBot.books.repository.SaleRecordRepository saleRecordRepository;
+    private final uz.sevenEdu.teacherBot.masterclass.service.MasterclassSubscriptionService masterclassSubscriptionService;
 
     /**
      * merchantTransId prefiksiga qarab mos oqimni bajaradi.
@@ -73,7 +74,28 @@ public class PaymentFulfillmentService {
                     .then(grantGiftBooks(userId, courseId))
                     .then(consumeTokens(userId, "course", courseId));
         }
+        if (MasterclassSubscriptionPaymentService.PREFIX.equals(parts[0])) {
+            return fulfilMasterclassSubscription(userId, productId, paymentMethod);
+        }
         return Mono.empty();
+    }
+
+    /**
+     * "mksub_{userId}_{orderId}" → masterklass obunasini qo'shish/uzaytirish (order_ref = orderId,
+     * takroriy webhook'da yangi yozuv yaratilmaydi), buyurtmani PAID qilish va tokenni yopish.
+     */
+    private Mono<Void> fulfilMasterclassSubscription(Long userId, Long orderId, String paymentMethod) {
+        return paymentOrderRepository.findById(orderId)
+                .filter(o -> MasterclassSubscriptionPaymentService.ORDER_TYPE.equals(o.getProductType())
+                        && userId.equals(o.getUserId())
+                        && !"CANCELLED".equals(o.getStatus()))
+                .switchIfEmpty(Mono.defer(() -> {
+                    log.warn("Masterklass obunasi buyurtmasi topilmadi: userId={}, orderId={}", userId, orderId);
+                    return Mono.empty();
+                }))
+                .flatMap(o -> masterclassSubscriptionService.grantForOrder(userId, orderId)
+                        .then(paymentOrderRepository.markSubscriptionOrderPaid(orderId, paymentMethod))
+                        .then(consumeTokens(userId, MasterclassSubscriptionPaymentService.TOKEN_TYPE, orderId)));
     }
 
     /**
@@ -106,6 +128,12 @@ public class PaymentFulfillmentService {
             return userCourseRepository.findByUserIdAndCourseId(userId, productId)
                     .flatMap(userCourseRepository::delete)
                     .then(paymentOrderRepository.cancelLatestPaidCourseOrder(userId, productId, paymentMethod));
+        }
+        if (MasterclassSubscriptionPaymentService.PREFIX.equals(parts[0])) {
+            // Obuna shu zahoti to'xtatiladi (expires_at = now), buyurtma daromaddan chiqadi
+            return masterclassSubscriptionService.revokeForOrder(productId)
+                    .then(paymentOrderRepository.cancelSubscriptionOrder(productId))
+                    .then();
         }
         return Mono.empty();
     }

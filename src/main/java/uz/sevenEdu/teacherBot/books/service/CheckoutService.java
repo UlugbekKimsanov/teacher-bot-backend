@@ -82,6 +82,18 @@ public class CheckoutService {
                 });
     }
 
+    /**
+     * Masterklass obunasi uchun checkout URL — kurs naqshi bilan bir xil.
+     * merchantTransId = "mksub_{userId}_{orderId}", summa = buyurtmada saqlangan summa (so'm).
+     * DIQQAT: summa MasterclassSubscriptionPaymentService dagi hisob bilan AYNAN bir xil.
+     */
+    public Map<String, String> createMasterclassSubscriptionCheckoutUrl(Long userId, Long orderId, long amountSum,
+                                                                       String paymentMethod, String returnBaseUrl) {
+        String merchantTransId = uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService
+                .merchantTransId(userId, orderId);
+        return buildResult(merchantTransId, paymentMethod, Math.toIntExact(amountSum), returnBaseUrl);
+    }
+
     /** Usulga mos provayder URL'ini qurib, natija xaritasini qaytaradi. */
     private Map<String, String> buildResult(String merchantTransId, String paymentMethod, int priceSum,
                                             String returnBaseUrl) {

@@ -29,14 +29,26 @@ public class MasterclassController {
     public Mono<ApiResponse<List<MasterclassDto>>> list(Authentication auth,
                                                         @RequestParam(required = false, defaultValue = "all") String filter) {
         return masterclassService.requireUser(auth)
-                .flatMap(u -> masterclassService.listForUser(u.getId(), filter))
+                .flatMap(u -> masterclassService.listForUser(u, filter))
                 .map(ApiResponse::ok);
     }
 
+    /** Avtorizatsiyasiz ham ishlaydi (landing): u holda subscribed=false, expiresAt=null. */
     @GetMapping("/info")
     public Mono<ApiResponse<Map<String, Object>>> info(Authentication auth) {
+        Mono<java.util.Optional<uz.sevenEdu.teacherBot.user.entity.BaseUser>> user =
+                auth != null && auth.getPrincipal() instanceof Long
+                        ? masterclassService.requireUser(auth).map(java.util.Optional::of)
+                                .onErrorReturn(java.util.Optional.empty())
+                        : Mono.just(java.util.Optional.empty());
+        return user.flatMap(u -> masterclassService.info(u.orElse(null)))
+                .map(ApiResponse::ok);
+    }
+
+    @GetMapping("/{id}/recording")
+    public Mono<ApiResponse<Map<String, Object>>> recording(Authentication auth, @PathVariable Long id) {
         return masterclassService.requireUser(auth)
-                .then(masterclassService.info())
+                .flatMap(u -> masterclassService.recording(u, id))
                 .map(ApiResponse::ok);
     }
 

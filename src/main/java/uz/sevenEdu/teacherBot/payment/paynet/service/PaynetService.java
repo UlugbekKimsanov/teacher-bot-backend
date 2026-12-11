@@ -34,6 +34,7 @@ public class PaynetService {
     private final BookPaymentAmountService bookPaymentAmountService;
     private final CoursePaymentAmountService coursePaymentAmountService;
     private final PaymentFulfillmentService paymentFulfillmentService;
+    private final uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService subscriptionPaymentService;
 
     private static final DateTimeFormatter DATE_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -70,7 +71,8 @@ public class PaynetService {
         Long amount            = req.getAmount();
 
         if (merchantTransId == null
-                || !(merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_"))) {
+                || !(merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_")
+                        || uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId))) {
             return Mono.just(PaynetResponse.error(
                     req.getId(), ERR_INVALID_ACCOUNT, "account (order_id) noto'g'ri"));
         }
@@ -188,6 +190,9 @@ public class PaynetService {
 
     /** Prefiksga qarab kutilgan summani (tiyin) tanlaydi: kitob yoki kurs. */
     private Mono<Long> expectedAmountTiyin(String merchantTransId) {
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId)) {
+            return subscriptionPaymentService.expectedAmountTiyin(merchantTransId);
+        }
         return merchantTransId != null && merchantTransId.startsWith("course_")
                 ? coursePaymentAmountService.expectedAmountTiyin(merchantTransId)
                 : bookPaymentAmountService.expectedAmountTiyin(merchantTransId);

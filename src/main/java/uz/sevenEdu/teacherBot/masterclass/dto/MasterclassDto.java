@@ -25,7 +25,9 @@ public class MasterclassDto {
     private String status;
     private String startedAt;
     private String endedAt;
+    /** Huquqsiz foydalanuvchiga (user endpointlari) null; hasRecording baribir yozuv borligini bildiradi. */
     private String recordingUrl;
+    private boolean hasRecording;
     /** Faqat foydalanuvchi endpointlarida: joriy foydalanuvchi eslatma qo'yganmi. */
     private boolean reminded;
     private int participantCount;

@@ -70,6 +70,10 @@ public class MockPaymentController {
     }
 
     private Mono<Void> fulfil(CheckoutToken t) {
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.TOKEN_TYPE.equals(t.getProductType())) {
+            return paymentFulfillmentService.onPaymentSuccess(
+                    uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.merchantTransId(t.getUserId(), t.getProductId()), MockPaymentSetup.METHOD_CODE);
+        }
         if ("course".equals(t.getProductType())) {
             return paymentFulfillmentService.onPaymentSuccess(
                     "course_" + t.getUserId() + "_" + t.getProductId(), MockPaymentSetup.METHOD_CODE);
@@ -95,7 +99,9 @@ public class MockPaymentController {
 
     private String html(CheckoutToken t) {
         String confirmUrl = "/api/dev/mock-pay/confirm?token=" + URLEncoder.encode(t.getToken(), StandardCharsets.UTF_8);
-        String product = ("course".equals(t.getProductType()) ? "Kurs" : "Kitob") + " #" + t.getProductId();
+        String product = uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.TOKEN_TYPE.equals(t.getProductType())
+                ? "Masterklass obunasi (buyurtma #" + t.getProductId() + ")"
+                : ("course".equals(t.getProductType()) ? "Kurs" : "Kitob") + " #" + t.getProductId();
         return """
                 <!doctype html>
                 <html lang="uz">

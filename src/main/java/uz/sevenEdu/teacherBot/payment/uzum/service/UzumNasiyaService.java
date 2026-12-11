@@ -27,6 +27,7 @@ public class UzumNasiyaService {
     private final BookPaymentAmountService bookPaymentAmountService;
     private final CoursePaymentAmountService coursePaymentAmountService;
     private final PaymentFulfillmentService paymentFulfillmentService;
+    private final uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService subscriptionPaymentService;
 
     // ── Check ───────────────────────────────────────────────────────
     public Mono<UzumNasiyaResponse> check(UzumNasiyaRequest req) {
@@ -150,11 +151,15 @@ public class UzumNasiyaService {
     /** Qo'llab-quvvatlanadigan merchantTransId prefikslari: book_ va course_ */
     private boolean isSupportedMerchantTransId(String merchantTransId) {
         return merchantTransId != null
-                && (merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_"));
+                && (merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_")
+                        || uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId));
     }
 
     /** Prefiksga qarab kutilgan summani (so'm) tanlaydi: kitob yoki kurs. */
     private Mono<Long> expectedAmountSum(String merchantTransId) {
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId)) {
+            return subscriptionPaymentService.expectedAmountSum(merchantTransId);
+        }
         return merchantTransId != null && merchantTransId.startsWith("course_")
                 ? coursePaymentAmountService.expectedAmountSum(merchantTransId)
                 : bookPaymentAmountService.expectedAmountSum(merchantTransId);

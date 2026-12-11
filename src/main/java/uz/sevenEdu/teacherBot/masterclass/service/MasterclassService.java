@@ -1,7 +1,6 @@
 package uz.sevenEdu.teacherBot.masterclass.service;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -59,7 +58,7 @@ public class MasterclassService {
     private final LanguageRepository languageRepository;
     private final JitsiService jitsiService;
     private final FcmService fcmService;
-    private final long subscriptionPrice;
+    private final MasterclassSubscriptionService subscriptionService;
 
     public MasterclassService(MasterclassRepository masterclassRepository,
                               MasterclassMemberRepository memberRepository,
@@ -67,14 +66,14 @@ public class MasterclassService {
                               LanguageRepository languageRepository,
                               JitsiService jitsiService,
                               FcmService fcmService,
-                              @Value("${app.masterclass.subscription-price:99000}") long subscriptionPrice) {
+                              MasterclassSubscriptionService subscriptionService) {
         this.masterclassRepository = masterclassRepository;
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
         this.languageRepository = languageRepository;
         this.jitsiService = jitsiService;
         this.fcmService = fcmService;
-        this.subscriptionPrice = subscriptionPrice;
+        this.subscriptionService = subscriptionService;
     }
 
     // ── Auth yordamchilari ──────────────────────────────────
@@ -111,11 +110,36 @@ public class MasterclassService {
 
     // ── Foydalanuvchi ───────────────────────────────────────
 
-    public Mono<Map<String, Object>> info() {
-        return Mono.just(Map.of("subscriptionPrice", subscriptionPrice));
+    /** user null — avtorizatsiyasiz (landing): subscribed=false, expiresAt=null. */
+    public Mono<Map<String, Object>> info(BaseUser user) {
+        Mono<Boolean> entitled = user == null ? Mono.just(false) : subscriptionService.isEntitled(user);
+        Mono<java.util.Optional<LocalDateTime>> until = user == null
+                ? Mono.just(java.util.Optional.empty())
+                : subscriptionService.activeUntil(user).map(java.util.Optional::of)
+                        .defaultIfEmpty(java.util.Optional.empty());
+        return Mono.zip(entitled, until).map(t -> {
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("subscriptionPrice", subscriptionService.price());
+            res.put("subscriptionDays", subscriptionService.days());
+            res.put("subscribed", t.getT1());
+            res.put("expiresAt", t.getT2().map(MasterclassSubscriptionService::iso).orElse(null));
+            return res;
+        });
     }
 
-    public Mono<List<MasterclassDto>> listForUser(Long userId, String filter) {
+    /** Yozuv havolasi — faqat huquqi borlarga. */
+    public Mono<Map<String, Object>> recording(BaseUser user, Long id) {
+        return findVisible(id).flatMap(m -> {
+            if (m.getRecordingUrl() == null || m.getRecordingUrl().isBlank()) {
+                return Mono.error(new NotFoundException("Yozuv topilmadi"));
+            }
+            return subscriptionService.isEntitled(user).flatMap(ok -> ok
+                    ? Mono.just(Map.<String, Object>of("url", m.getRecordingUrl()))
+                    : Mono.error(new BadRequestException(MasterclassSubscriptionService.SUBSCRIPTION_REQUIRED)));
+        });
+    }
+
+    public Mono<List<MasterclassDto>> listForUser(BaseUser user, String filter) {
         String f = filter == null ? "all" : filter.trim().toLowerCase();
         Flux<Masterclass> source = switch (f) {
             case "scheduled" -> masterclassRepository.findUpcoming();
@@ -123,7 +147,13 @@ public class MasterclassService {
             default -> masterclassRepository.findUpcoming()
                     .concatWith(masterclassRepository.findEnded(USER_ENDED_LIMIT));
         };
-        return source.collectList().flatMap(list -> toDtos(list, userId, false));
+        return Mono.zip(source.collectList(), subscriptionService.isEntitled(user))
+                .flatMap(t -> toDtos(t.getT1(), user.getId(), false)
+                        .map(list -> {
+                            // Huquqsiz foydalanuvchiga yozuv havolasi berilmaydi (hasRecording qoladi)
+                            if (!t.getT2()) list.forEach(d -> d.setRecordingUrl(null));
+                            return list;
+                        }));
     }
 
     public Mono<Map<String, Object>> setReminder(BaseUser user, Long id, boolean on) {
@@ -153,27 +183,39 @@ public class MasterclassService {
                 return Mono.error(new BadRequestException("Masterklass hali boshlanmagan"));
             }
             boolean moderator = isAdminRole(user.getRole()) || Objects.equals(m.getTeacherId(), userId);
-            if (!moderator && m.getHostJoinedAt() == null) {
-                return Mono.error(new BadRequestException("Ustoz hali kirmadi. U kirgach, tugma ochiladi."));
-            }
-            Mono<Void> markHost = moderator && m.getHostJoinedAt() == null
-                    ? masterclassRepository.markHostJoined(id, nowUtc()).then()
-                    : Mono.empty();
-            // Davomat: faqat o'quvchilar (mehmon emas); takroriy kirishda ham bitta qator.
-            Mono<Void> attendance = !moderator && user.getRole() == UserRole.STUDENT && !isGuest(user)
-                    ? memberRepository.addParticipant(id, userId)
-                    : Mono.empty();
-            return markHost.then(attendance).then(Mono.fromCallable(() -> {
-                String name = ((user.getFirstName() == null ? "" : user.getFirstName()) + " "
-                        + (user.getLastName() == null ? "" : user.getLastName())).trim();
-                String url = jitsiService.joinUrl(m.getRoomUrl(), userId, name, user.getEmail(), moderator);
-                Map<String, Object> res = new LinkedHashMap<>();
-                res.put("url", url);
-                res.put("moderator", moderator);
-                res.put("jaas", jitsiService.isJaas());
-                return res;
-            }));
+            Mono<Boolean> entitled = moderator ? Mono.just(true) : subscriptionService.isEntitled(user);
+            return entitled.flatMap(ok -> {
+                if (!ok) {
+                    return Mono.error(new BadRequestException(MasterclassSubscriptionService.SUBSCRIPTION_REQUIRED));
+                }
+                return joinEntitled(user, m, moderator);
+            });
         });
+    }
+
+    private Mono<Map<String, Object>> joinEntitled(BaseUser user, Masterclass m, boolean moderator) {
+        Long userId = user.getId();
+        Long id = m.getId();
+        if (!moderator && m.getHostJoinedAt() == null) {
+            return Mono.error(new BadRequestException("Ustoz hali kirmadi. U kirgach, tugma ochiladi."));
+        }
+        Mono<Void> markHost = moderator && m.getHostJoinedAt() == null
+                ? masterclassRepository.markHostJoined(id, nowUtc()).then()
+                : Mono.empty();
+        // Davomat: faqat o'quvchilar (mehmon emas); takroriy kirishda ham bitta qator.
+        Mono<Void> attendance = !moderator && user.getRole() == UserRole.STUDENT && !isGuest(user)
+                ? memberRepository.addParticipant(id, userId)
+                : Mono.empty();
+        return markHost.then(attendance).then(Mono.fromCallable(() -> {
+            String name = ((user.getFirstName() == null ? "" : user.getFirstName()) + " "
+                    + (user.getLastName() == null ? "" : user.getLastName())).trim();
+            String url = jitsiService.joinUrl(m.getRoomUrl(), userId, name, user.getEmail(), moderator);
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("url", url);
+            res.put("moderator", moderator);
+            res.put("jaas", jitsiService.isJaas());
+            return res;
+        }));
     }
 
     // ── Ustoz ───────────────────────────────────────────────
@@ -386,6 +428,7 @@ public class MasterclassService {
                         .startedAt(iso(m.getStartedAt()))
                         .endedAt(iso(m.getEndedAt()))
                         .recordingUrl(m.getRecordingUrl())
+                        .hasRecording(m.getRecordingUrl() != null && !m.getRecordingUrl().isBlank())
                         .reminded(t.getT5().contains(m.getId()))
                         .participantCount(t.getT3().getOrDefault(m.getId(), 0))
                         .reminderCount(t.getT4().getOrDefault(m.getId(), 0))

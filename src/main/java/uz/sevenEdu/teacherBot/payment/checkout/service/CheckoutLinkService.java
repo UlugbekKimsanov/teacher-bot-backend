@@ -63,6 +63,9 @@ public class CheckoutLinkService {
     private final BookPaymentAmountService bookPaymentAmountService;
     private final uz.sevenEdu.teacherBot.course.repository.CourseGiftBookRepository courseGiftBookRepository;
     private final uz.sevenEdu.teacherBot.telegram.TelegramProperties telegramProperties;
+    private final uz.sevenEdu.teacherBot.payment.order.repository.PaymentOrderRepository paymentOrderRepository;
+    private final uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService subscriptionPaymentService;
+    private final uz.sevenEdu.teacherBot.masterclass.service.MasterclassSubscriptionService masterclassSubscriptionService;
 
     /** returnTo oq ro'yxati: faqat shu qiymat qabul qilinadi (ixtiyoriy URL hech qachon emas). */
     private static final String RETURN_TO_TELEGRAM = "tg";
@@ -79,23 +82,53 @@ public class CheckoutLinkService {
         String productType = request.getProductType() == null
                 ? "" : request.getProductType().trim().toLowerCase(Locale.ROOT);
         Long productId = request.getProductId();
-        if (productId == null) {
-            return Mono.error(new BadRequestException("productId majburiy"));
-        }
         String returnTo = request.getReturnTo() == null || request.getReturnTo().isBlank()
                 ? null : request.getReturnTo().trim().toLowerCase(Locale.ROOT);
         if (returnTo != null && !RETURN_TO_TELEGRAM.equals(returnTo)) {
             return Mono.error(new BadRequestException("returnTo faqat 'tg' bo'lishi mumkin"));
+        }
+        // Masterklass obunasi: productId kerak emas — har xarid uchun alohida PENDING buyurtma
+        // yaratiladi va token product_id = shu buyurtma id'si bo'ladi.
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.API_TYPE.equals(productType)) {
+            return createSubscriptionLink(userId, returnTo);
+        }
+        if (productId == null) {
+            return Mono.error(new BadRequestException("productId majburiy"));
         }
 
         Mono<Void> validation = switch (productType) {
             case "book"   -> validateBookPurchase(userId, productId);
             case "course" -> validateCoursePurchase(userId, productId);
             default -> Mono.error(new BadRequestException(
-                    "productType faqat 'course' yoki 'book' bo'lishi mumkin"));
+                    "productType faqat 'course', 'book' yoki 'masterclass_subscription' bo'lishi mumkin"));
         };
 
         return validation.then(Mono.defer(() -> saveToken(userId, productType, productId, returnTo)));
+    }
+
+    private Mono<CheckoutLinkDto> createSubscriptionLink(Long userId, String returnTo) {
+        long price = masterclassSubscriptionService.price();
+        if (price <= 0) {
+            return Mono.error(new BadRequestException("Masterklass obunasi hozircha sotuvda emas"));
+        }
+        return userRepository.findById(userId)
+                .switchIfEmpty(Mono.error(new NotFoundException("Foydalanuvchi topilmadi")))
+                .flatMap(u -> {
+                    if (Boolean.TRUE.equals(u.getIsGuest())) {
+                        return Mono.error(new BadRequestException("Mehmon hisobi bilan xarid qilib bo'lmaydi"));
+                    }
+                    return paymentOrderRepository.save(uz.sevenEdu.teacherBot.payment.order.entity.PaymentOrder.builder()
+                            .userId(userId)
+                            .productId(0L)
+                            .productType(uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.ORDER_TYPE)
+                            .amount(java.math.BigDecimal.valueOf(price))
+                            .status("PENDING")
+                            .createdAt(LocalDateTime.now())
+                            .build());
+                })
+                .flatMap(order -> saveToken(userId,
+                        uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.TOKEN_TYPE,
+                        order.getId(), returnTo));
     }
 
     /** Kitob: mavjud, bepul emas, foydalanuvchida faol xarid yozuvi yo'q. */
@@ -176,6 +209,17 @@ public class CheckoutLinkService {
                     .findByEnabledTrueOrderByOrderIndexAsc()
                     .collectList();
 
+            if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.TOKEN_TYPE
+                    .equals(t.getProductType())) {
+                return Mono.zip(
+                                subscriptionPaymentService.findOrder(uz.sevenEdu.teacherBot.payment.common
+                                                .MasterclassSubscriptionPaymentService.merchantTransId(
+                                                        t.getUserId(), t.getProductId()))
+                                        .switchIfEmpty(Mono.error(new NotFoundException("Buyurtma topilmadi"))),
+                                userNameMono,
+                                methodsMono)
+                        .map(tuple -> subscriptionInfo(t, tuple.getT1(), tuple.getT2(), tuple.getT3()));
+            }
             if ("course".equals(t.getProductType())) {
                 return Mono.zip(
                                 courseRepository.findById(t.getProductId())
@@ -219,6 +263,26 @@ public class CheckoutLinkService {
                 .amountSum(amountSum)
                 .userName(userName)
                 // Kurs uchun faqat oddiy (nasiya bo'lmagan) usullar
+                .methods(methods.stream()
+                        .filter(m -> !Boolean.TRUE.equals(m.getIsNasiya()))
+                        .map(this::toMethodDto)
+                        .toList())
+                .expiresAt(t.getExpiresAt())
+                .build();
+    }
+
+    private CheckoutInfoDto subscriptionInfo(CheckoutToken t,
+                                             uz.sevenEdu.teacherBot.payment.order.entity.PaymentOrder order,
+                                             String userName, List<PaymentMethod> methods) {
+        long amountSum = order.getAmount().longValue();
+        return CheckoutInfoDto.builder()
+                .productType(uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.API_TYPE)
+                .productId(null)
+                .title("Masterklass obunasi (" + masterclassSubscriptionService.days() + " kun)")
+                .priceLabel(formatSum(amountSum))
+                .amountSum(amountSum)
+                .userName(userName)
+                // Kurs kabi — faqat oddiy (nasiya bo'lmagan) usullar
                 .methods(methods.stream()
                         .filter(m -> !Boolean.TRUE.equals(m.getIsNasiya()))
                         .map(this::toMethodDto)
@@ -287,6 +351,23 @@ public class CheckoutLinkService {
             return Mono.just(Map.of("checkoutUrl", mockPublicBaseUrl.replaceAll("/+$", "")
                     + "/api/dev/mock-pay?token="
                     + java.net.URLEncoder.encode(t.getToken(), java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.TOKEN_TYPE
+                .equals(t.getProductType())) {
+            if (Boolean.TRUE.equals(pm.getIsNasiya())) {
+                return Mono.error(new BadRequestException(
+                        "Obuna uchun nasiya to'lov usuli qo'llab-quvvatlanmaydi"));
+            }
+            String mtid = uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService
+                    .merchantTransId(t.getUserId(), t.getProductId());
+            return subscriptionPaymentService.findOrder(mtid)
+                    .switchIfEmpty(Mono.error(new NotFoundException("Buyurtma topilmadi")))
+                    .flatMap(order -> "PAID".equals(order.getStatus())
+                            ? Mono.error(new BadRequestException("Bu buyurtma allaqachon to'langan"))
+                            : Mono.fromCallable(() -> checkoutService.createMasterclassSubscriptionCheckoutUrl(
+                                    t.getUserId(), t.getProductId(), order.getAmount().longValue(),
+                                    pm.getCode(), returnBaseUrl(t))))
+                    .map(res -> Map.of("checkoutUrl", res.get("checkoutUrl")));
         }
         if ("course".equals(t.getProductType())) {
             if (Boolean.TRUE.equals(pm.getIsNasiya())) {

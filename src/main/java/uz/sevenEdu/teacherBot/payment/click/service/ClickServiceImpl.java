@@ -32,6 +32,7 @@ public class ClickServiceImpl implements ClickService {
     private final BookPaymentAmountService bookPaymentAmountService;
     private final CoursePaymentAmountService coursePaymentAmountService;
     private final PaymentFulfillmentService paymentFulfillmentService;
+    private final uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService subscriptionPaymentService;
 
     @Override
     public Mono<ClickResponseDto> prepare(ClickPrepareRequestDto request) {
@@ -62,7 +63,12 @@ public class ClickServiceImpl implements ClickService {
             return prepareCoursePayment(request);
         }
 
-        // 3c. Oddiy buyurtma: merchant_trans_id = order ID (raqam)
+        // 3c. Masterklass obunasi: merchant_trans_id = "mksub_{userId}_{orderId}"
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId)) {
+            return prepareSubscriptionPayment(request);
+        }
+
+        // 3d. Oddiy buyurtma: merchant_trans_id = order ID (raqam)
         Long orderId;
         try {
             orderId = Long.parseLong(merchantTransId);
@@ -119,6 +125,22 @@ public class ClickServiceImpl implements ClickService {
                 return upsertPreparedTransaction(request);
             })
             // Kurs topilmadi yoki merchant_trans_id formati noto'g'ri
+            .switchIfEmpty(Mono.just(errorResponse(request.getClickTransId(), request.getMerchantTransId(), null, ClickError.USER_NOT_FOUND)));
+    }
+
+    /** Masterklass obunasi uchun prepare — kurs/kitob bilan bir xil naqsh (summa = buyurtma summasi). */
+    private Mono<ClickResponseDto> prepareSubscriptionPayment(ClickPrepareRequestDto request) {
+        return subscriptionPaymentService.findOrder(request.getMerchantTransId())
+            .flatMap(order -> {
+                if ("PAID".equals(order.getStatus())) {
+                    return Mono.just(errorResponse(request.getClickTransId(), request.getMerchantTransId(), null, ClickError.ALREADY_PAID));
+                }
+                if (request.getAmount() == null
+                        || BigDecimal.valueOf(order.getAmount().longValue()).compareTo(request.getAmount()) != 0) {
+                    return Mono.just(errorResponse(request.getClickTransId(), request.getMerchantTransId(), null, ClickError.INCORRECT_AMOUNT));
+                }
+                return upsertPreparedTransaction(request);
+            })
             .switchIfEmpty(Mono.just(errorResponse(request.getClickTransId(), request.getMerchantTransId(), null, ClickError.USER_NOT_FOUND)));
     }
 
@@ -232,7 +254,8 @@ public class ClickServiceImpl implements ClickService {
 
         // Kitob/kurs: umumiy servis (kitob faollashtirish yoki kursga avto-enroll
         // + checkout token'ni ishlatilgan deb belgilash)
-        if (merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_")) {
+        if (merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_")
+                || uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId)) {
             return paymentFulfillmentService.onPaymentSuccess(merchantTransId, "click");
         }
 

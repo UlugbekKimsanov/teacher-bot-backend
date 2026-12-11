@@ -172,7 +172,9 @@ public class AdminController {
                                 return nm.isEmpty() ? (u.getEmail() != null ? u.getEmail() : "Foydalanuvchi") : nm;
                             })
                             .defaultIfEmpty("Noma'lum");
-                    Mono<String> productMono = "COURSE".equalsIgnoreCase(o.getProductType())
+                    Mono<String> productMono = "MASTERCLASS_SUBSCRIPTION".equalsIgnoreCase(o.getProductType())
+                            ? Mono.just("Masterklass obunasi")
+                            : "COURSE".equalsIgnoreCase(o.getProductType())
                             ? courseRepository.findById(o.getProductId()).map(Course::getName).defaultIfEmpty("Kurs #" + o.getProductId())
                             : booksRepository.findById(o.getProductId()).map(Books::getTitle).defaultIfEmpty("Kitob #" + o.getProductId());
                     return Mono.zip(whoMono, productMono).map(tp -> {

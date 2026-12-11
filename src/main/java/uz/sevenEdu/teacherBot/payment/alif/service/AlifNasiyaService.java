@@ -26,6 +26,7 @@ public class AlifNasiyaService {
     private final BookPaymentAmountService bookPaymentAmountService;
     private final CoursePaymentAmountService coursePaymentAmountService;
     private final PaymentFulfillmentService paymentFulfillmentService;
+    private final uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService subscriptionPaymentService;
 
     /**
      * bePaid chaqiradi — mijoz akkauntini tekshirish.
@@ -38,7 +39,8 @@ public class AlifNasiyaService {
 
         String merchantTransId = req.getAccount();
         if (merchantTransId == null
-                || !(merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_"))) {
+                || !(merchantTransId.startsWith("book_") || merchantTransId.startsWith("course_")
+                        || uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId))) {
             return Mono.just(AlifAccountVerifyResponse.error(5, "Account topilmadi"));
         }
         if (req.getAmount() == null || req.getAmount() <= 0) {
@@ -140,6 +142,9 @@ public class AlifNasiyaService {
 
     /** Prefiksga qarab kutilgan summani (so'm) tanlaydi: kitob yoki kurs. */
     private Mono<Long> expectedAmountSum(String merchantTransId) {
+        if (uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId)) {
+            return subscriptionPaymentService.expectedAmountSum(merchantTransId);
+        }
         return merchantTransId != null && merchantTransId.startsWith("course_")
                 ? coursePaymentAmountService.expectedAmountSum(merchantTransId)
                 : bookPaymentAmountService.expectedAmountSum(merchantTransId);

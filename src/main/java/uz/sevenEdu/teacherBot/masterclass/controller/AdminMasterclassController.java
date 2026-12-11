@@ -16,7 +16,9 @@ import uz.sevenEdu.teacherBot.common.response.ApiResponse;
 import uz.sevenEdu.teacherBot.masterclass.dto.MasterclassDto;
 import uz.sevenEdu.teacherBot.masterclass.dto.MasterclassRequest;
 import uz.sevenEdu.teacherBot.masterclass.dto.RecordingRequest;
+import uz.sevenEdu.teacherBot.masterclass.dto.SubscriptionGrantRequest;
 import uz.sevenEdu.teacherBot.masterclass.service.MasterclassService;
+import uz.sevenEdu.teacherBot.masterclass.service.MasterclassSubscriptionService;
 
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,7 @@ import java.util.Map;
 public class AdminMasterclassController {
 
     private final MasterclassService masterclassService;
+    private final MasterclassSubscriptionService subscriptionService;
 
     @GetMapping
     public Mono<ApiResponse<List<MasterclassDto>>> list(Authentication auth) {
@@ -84,6 +87,31 @@ public class AdminMasterclassController {
     public Mono<ApiResponse<List<Map<String, Object>>>> participants(Authentication auth, @PathVariable Long id) {
         return masterclassService.requireAdmin(auth)
                 .then(masterclassService.participants(id))
+                .map(ApiResponse::ok);
+    }
+
+    // ── Obunalar ────────────────────────────────────────────
+
+    @GetMapping("/subscriptions")
+    public Mono<ApiResponse<List<Map<String, Object>>>> subscriptions(Authentication auth) {
+        return masterclassService.requireAdmin(auth)
+                .then(subscriptionService.list())
+                .map(ApiResponse::ok);
+    }
+
+    @PostMapping("/subscriptions")
+    public Mono<ApiResponse<Map<String, Object>>> grantSubscription(Authentication auth,
+                                                                   @RequestBody SubscriptionGrantRequest req) {
+        return masterclassService.requireAdmin(auth)
+                .flatMap(admin -> subscriptionService.grantByAdmin(admin.getId(),
+                        req == null ? null : req.getUserId(), req == null ? null : req.getDays()))
+                .map(ApiResponse::ok);
+    }
+
+    @DeleteMapping("/subscriptions/{id}")
+    public Mono<ApiResponse<Map<String, Object>>> cancelSubscription(Authentication auth, @PathVariable Long id) {
+        return masterclassService.requireAdmin(auth)
+                .then(subscriptionService.cancel(id))
                 .map(ApiResponse::ok);
     }
 }

@@ -30,4 +30,20 @@ public interface PaymentOrderRepository extends ReactiveCrudRepository<PaymentOr
     /** To'langan buyurtmalar — yangidan eskiga */
     @Query("SELECT * FROM orders WHERE status = 'PAID' ORDER BY created_at DESC")
     Flux<PaymentOrder> findPaidOrders();
+
+    /** Masterklass obunasi buyurtmasi to'landi (faqat PENDING'dan — takroriy webhook zarar qilmaydi). */
+    @Modifying
+    @Query("""
+            UPDATE orders SET status = 'PAID', payment_method = :paymentMethod
+            WHERE id = :orderId AND product_type = 'MASTERCLASS_SUBSCRIPTION' AND status = 'PENDING'
+            """)
+    Mono<Integer> markSubscriptionOrderPaid(Long orderId, String paymentMethod);
+
+    /** Masterklass obunasi puli qaytarildi — buyurtma daromaddan chiqadi. */
+    @Modifying
+    @Query("""
+            UPDATE orders SET status = 'CANCELLED'
+            WHERE id = :orderId AND product_type = 'MASTERCLASS_SUBSCRIPTION'
+            """)
+    Mono<Integer> cancelSubscriptionOrder(Long orderId);
 }

@@ -51,6 +51,7 @@ public class PaymeService {
     private final BookPaymentAmountService bookPaymentAmountService;
     private final CoursePaymentAmountService coursePaymentAmountService;
     private final PaymentFulfillmentService paymentFulfillmentService;
+    private final uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService subscriptionPaymentService;
     private final UserRepository userRepository;
     private final UserCourseRepository userCourseRepository;
     private final UserBookRepository userBookRepository;
@@ -386,14 +387,20 @@ public class PaymeService {
             return Mono.just(PaymeResponse.error(id, ERR_ORDER_NOT_FOUND, MSG_ORDER_NOT_FOUND, ACCOUNT_FIELD));
         }
         boolean isCourse = merchantTransId.startsWith("course_");
+        boolean isSubscription = uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.isSubscription(merchantTransId);
         long userId = ids[0];
         long productId = ids[1];
         Long amount = req.getAmount();
 
-        Mono<Long> expected = isCourse
+        Mono<Long> expected = isSubscription
+                ? subscriptionPaymentService.expectedAmountTiyin(merchantTransId)
+                : isCourse
                 ? coursePaymentAmountService.expectedAmountTiyin(merchantTransId)
                 : bookPaymentAmountService.expectedAmountTiyin(merchantTransId);
-        Mono<Boolean> alreadyOwned = isCourse
+        // Obuna: "egalik" = shu buyurtma allaqachon to'langan (obunani qayta sotib olish — yangi buyurtma)
+        Mono<Boolean> alreadyOwned = isSubscription
+                ? subscriptionPaymentService.isAlreadyPaid(merchantTransId)
+                : isCourse
                 ? userCourseRepository.existsByUserIdAndCourseId(userId, productId)
                 : userBookRepository.findByUserIdAndBookId(userId, productId)
                         .map(ub -> Boolean.TRUE.equals(ub.getIsActive()))
@@ -429,7 +436,8 @@ public class PaymeService {
     private long[] parseOrder(String merchantTransId) {
         if (merchantTransId == null) return null;
         String[] parts = merchantTransId.split("_");
-        if (parts.length != 3 || !("book".equals(parts[0]) || "course".equals(parts[0]))) return null;
+        if (parts.length != 3 || !("book".equals(parts[0]) || "course".equals(parts[0])
+                || uz.sevenEdu.teacherBot.payment.common.MasterclassSubscriptionPaymentService.PREFIX.equals(parts[0]))) return null;
         try {
             long userId = Long.parseLong(parts[1]);
             long productId = Long.parseLong(parts[2]);
