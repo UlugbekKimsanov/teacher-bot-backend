@@ -172,6 +172,42 @@ public class RatingDto {
         }
     }
 
+    /** GET /rating/daily-summary/month — oylik maqsad kalendari. */
+    @Data @Builder
+    public static class DailySummaryMonthDto {
+        private String month;               // YYYY-MM
+        private String minMonth;            // ro'yxatdan o'tgan oy (mehmon — joriy)
+        private String maxMonth;            // joriy oy (Toshkent)
+        private int minutesGoal;
+        private int wordsGoal;
+        private List<Day> days;             // oyning har bir kuni
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        private Integer avgPercent;         // o'tgan, cheat/ro'yxatdan oldingi bo'lmagan kunlar; yo'q bo'lsa null
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        private BestDay bestDay;            // eng yuqori foizli kun; hammasi 0 bo'lsa null
+        private int cheatDaysCount;
+
+        @Data @Builder
+        public static class Day {
+            private String date;
+            private int goalPercent;
+            private int minutes;
+            private int words;
+            private int minutesGoal;
+            private int wordsGoal;
+            private boolean cheatDay;
+            private boolean today;
+            private boolean future;
+            private boolean beforeStart;
+        }
+
+        @Data @Builder
+        public static class BestDay {
+            private String date;
+            private int percent;
+        }
+    }
+
     /** Faollik (sarflangan vaqt) so'rovi. */
     @Data
     public static class ActivityRequest {

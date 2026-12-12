@@ -75,6 +75,13 @@ public class RatingController {
         return dailySummaryService.getDetails(getUserId(auth)).map(ApiResponse::ok);
     }
 
+    /** Oylik maqsad kalendari: ?month=YYYY-MM (standart — joriy Toshkent oyi). */
+    @GetMapping("/daily-summary/month")
+    public Mono<ApiResponse<RatingDto.DailySummaryMonthDto>> getDailySummaryMonth(
+            @RequestParam(value = "month", required = false) String month, Authentication auth) {
+        return dailySummaryService.getMonth(getUserId(auth), month).map(ApiResponse::ok);
+    }
+
     @PostMapping("/streak/record")
     public Mono<ApiResponse<String>> recordAttendance(Authentication auth) {
         Long userId = getUserId(auth);

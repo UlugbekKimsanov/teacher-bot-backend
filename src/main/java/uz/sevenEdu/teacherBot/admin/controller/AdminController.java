@@ -952,6 +952,27 @@ public class AdminController {
         );
     }
 
+    /** Til mavzu rangi (#RRGGBB). null/bo'sh — standart ko'rinishga qaytaradi. */
+    @PatchMapping("/languages/{id}/theme-color")
+    public Mono<ApiResponse<Language>> updateLanguageThemeColor(Authentication auth, @PathVariable Long id,
+                                                                @RequestBody(required = false) java.util.Map<String, String> body) {
+        String raw = body == null ? null : body.get("themeColor");
+        String color = raw == null || raw.isBlank() ? null : raw.trim();
+        if (color != null && !color.matches("^#[0-9A-Fa-f]{6}$")) {
+            return Mono.error(new BadRequestException("Rang #RRGGBB formatida bo'lishi kerak"));
+        }
+        String normalized = color == null ? null : color.toUpperCase(java.util.Locale.ROOT);
+        return requireAdmin(auth).then(
+            languageRepository.findById(id)
+                .switchIfEmpty(Mono.error(new NotFoundException("Til topilmadi")))
+                .flatMap(lang -> {
+                    lang.setThemeColor(normalized);
+                    return languageRepository.save(lang);
+                })
+                .map(ApiResponse::ok)
+        );
+    }
+
     // ── Course Teachers ─────────────────────────────────────────
 
     @GetMapping("/courses/{courseId}/teachers")

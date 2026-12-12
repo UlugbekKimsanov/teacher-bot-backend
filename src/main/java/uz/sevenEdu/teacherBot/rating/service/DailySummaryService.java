@@ -3,6 +3,7 @@ package uz.sevenEdu.teacherBot.rating.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import uz.sevenEdu.teacherBot.common.exception.BadRequestException;
 import uz.sevenEdu.teacherBot.common.util.GuestUtil;
 import uz.sevenEdu.teacherBot.rating.dto.RatingDto;
 import uz.sevenEdu.teacherBot.rating.repository.DailySummaryRepository;
@@ -41,6 +42,8 @@ public class DailySummaryService {
     private static final int MAX_DETAIL_LESSONS = 100;
 
     private final DailySummaryRepository repository;
+    private final uz.sevenEdu.teacherBot.lesson.repository.VocabularyRepository vocabularyRepository;
+    private final uz.sevenEdu.teacherBot.rating.repository.DailyActivityRepository dailyActivityRepository;
 
     public static LocalDate todayTashkent() {
         return LocalDate.now(TASHKENT);
@@ -116,15 +119,7 @@ public class DailySummaryService {
                     // Cheat kun: Du–Ya haftasidagi birinchi 0 daqiqali kun — ikkala o'rtachadan chiqariladi.
                     boolean cheat = secs <= 0 && cheatWeeks.add(d.with(DayOfWeek.MONDAY));
                     DailySummaryRepository.DayPercent h = histByDay.get(d);
-                    double percent;
-                    if (h != null) {
-                        percent = h.percent();
-                    } else if (secs > 0) {
-                        // Tarix yozuvi yo'q — daqiqa / joriy maqsaddan qayta hisoblaymiz (so'z = 0).
-                        percent = goalPercent(secs / 60, minutesGoal);
-                    } else {
-                        percent = 0;
-                    }
+                    double percent = pastDayPercent(h, secs, minutesGoal);
                     if (cheat) cheatCount++;
                     else sumPercent += percent;
                     dayRows.add(new DayCalc(d, percent, secs,
@@ -251,6 +246,197 @@ public class DailySummaryService {
                 .masteryFromAllTime(false)
                 .lessonsCounted(0)
                 .lessons(List.of())
+                .build();
+    }
+
+    /** O'tgan kun foizi: tarix yozuvi bo'lsa o'shandan, aks holda daqiqa / joriy maqsaddan (so'z = 0). */
+    private static double pastDayPercent(DailySummaryRepository.DayPercent h, int secs, int minutesGoal) {
+        if (h != null) return h.percent();
+        if (secs > 0) return goalPercent(secs / 60, minutesGoal);
+        return 0;
+    }
+
+    /** RatingServiceImpl.goalPercent bilan aynan bir xil formula (daqiqa% va so'z% o'rtachasi). */
+    private static double liveGoalPercent(int minutesDone, int minutesGoal, int wordsDone, int wordsGoal) {
+        double mp = minutesGoal > 0 ? Math.min(1.0, (double) minutesDone / minutesGoal) : 0;
+        double wp = wordsGoal > 0 ? Math.min(1.0, (double) wordsDone / wordsGoal) : 0;
+        return Math.round(((mp + wp) / 2.0) * 100.0);
+    }
+
+    // ───────────────────────── Oylik kalendar ─────────────────────────
+
+    private static final java.util.regex.Pattern MONTH_PATTERN = java.util.regex.Pattern.compile("\\d{4}-\\d{2}");
+
+    /**
+     * GET /rating/daily-summary/month — oyning har kuni: o'tgan kunlar /daily-summary bilan bir xil foiz,
+     * bugun jonli (daily-goals mantiqi), kelajak va ro'yxatdan oldingi kunlar nol.
+     * Cheat kunlar oyni qoplovchi to'liq Du–Ya haftalar bo'yicha hisoblanadi.
+     */
+    public Mono<RatingDto.DailySummaryMonthDto> getMonth(Long userId, String monthParam) {
+        LocalDate today = todayTashkent();
+        java.time.YearMonth current = java.time.YearMonth.from(today);
+        java.time.YearMonth requested;
+        if (monthParam == null || monthParam.isBlank()) {
+            requested = current;
+        } else {
+            String m = monthParam.trim();
+            if (!MONTH_PATTERN.matcher(m).matches()) {
+                return Mono.error(new BadRequestException("Oy formati noto'g'ri (YYYY-MM)"));
+            }
+            try {
+                requested = java.time.YearMonth.parse(m);
+            } catch (java.time.format.DateTimeParseException e) {
+                return Mono.error(new BadRequestException("Oy formati noto'g'ri (YYYY-MM)"));
+            }
+        }
+        if (userId == null || GuestUtil.isGuest(userId)) {
+            return Mono.just(emptyMonth(requested, current, today));
+        }
+        final java.time.YearMonth month = requested;
+        return repository.userInfo(userId)
+                .flatMap(info -> {
+                    if (info.guest()) return Mono.just(emptyMonth(month, current, today));
+                    LocalDate regDate = info.createdAt() != null ? info.createdAt().toLocalDate() : null;
+                    java.time.YearMonth minMonth = regDate != null ? java.time.YearMonth.from(regDate) : current;
+                    if (minMonth.isAfter(current)) minMonth = current;
+                    if (month.isBefore(minMonth) || month.isAfter(current)) {
+                        return Mono.<RatingDto.DailySummaryMonthDto>error(
+                                new BadRequestException("Bu oy uchun ma'lumot yo'q"));
+                    }
+                    return computeMonth(userId, month, minMonth, current, today, regDate);
+                })
+                .switchIfEmpty(Mono.defer(() -> Mono.just(emptyMonth(month, current, today))));
+    }
+
+    private Mono<RatingDto.DailySummaryMonthDto> computeMonth(Long userId, java.time.YearMonth month,
+                                                              java.time.YearMonth minMonth,
+                                                              java.time.YearMonth maxMonth,
+                                                              LocalDate today, LocalDate regDate) {
+        LocalDate monthStart = month.atDay(1);
+        LocalDate monthEnd = month.atEndOfMonth();
+        // Oyni qoplovchi to'liq haftalar — oy chegarasidagi haftalarda cheat izchil bo'lsin.
+        LocalDate rangeFrom = monthStart.with(DayOfWeek.MONDAY);
+        LocalDate rangeTo = monthEnd.with(DayOfWeek.SUNDAY);
+        LocalDate fetchTo = rangeTo.isAfter(today) ? today : rangeTo;
+        boolean includesToday = !today.isBefore(monthStart) && !today.isAfter(monthEnd);
+
+        Mono<DailySummaryRepository.GoalSettings> goalMono = repository.goalSettings(userId);
+        Mono<List<DailySummaryRepository.DayPercent>> histMono = fetchTo.isBefore(rangeFrom) ? Mono.just(List.of())
+                : repository.goalHistory(userId, rangeFrom, fetchTo).collectList();
+        Mono<List<DailySummaryRepository.DaySeconds>> actMono = fetchTo.isBefore(rangeFrom) ? Mono.just(List.of())
+                : repository.activity(userId, rangeFrom, fetchTo).collectList();
+        // Bugungi so'zlar — GET /rating/daily-goals wordsDone bilan aynan bir xil so'rov.
+        Mono<Long> todayWordsMono = includesToday
+                ? vocabularyRepository.countTodayLearnedByUserId(userId).defaultIfEmpty(0L)
+                : Mono.just(0L);
+        // Bugungi sekund — daily-goals bilan bir xil (activity_date = CURRENT_DATE).
+        Mono<Integer> todaySecondsMono = includesToday
+                ? dailyActivityRepository.todaySeconds(userId).defaultIfEmpty(0)
+                : Mono.just(0);
+
+        return Mono.zip(goalMono, histMono, actMono, todayWordsMono, todaySecondsMono).map(t -> {
+            int minutesGoal = t.getT1().minutesGoal();
+            int wordsGoal = t.getT1().wordsGoal();
+            Map<LocalDate, DailySummaryRepository.DayPercent> histByDay = new HashMap<>();
+            t.getT2().forEach(h -> histByDay.put(h.date(), h));
+            Map<LocalDate, Integer> secondsByDay = new HashMap<>();
+            t.getT3().forEach(a -> secondsByDay.merge(a.date(), a.seconds(), Integer::sum));
+            int todayWords = t.getT4().intValue();
+            int todaySeconds = t.getT5();
+
+            // Cheat kunlar: har Du–Ya haftasida birinchi o'tgan (bugun/kelajak/ro'yxatdan oldin emas) 0 daqiqali kun.
+            Set<LocalDate> cheatDays = new HashSet<>();
+            Set<LocalDate> cheatWeeks = new HashSet<>();
+            for (LocalDate d = rangeFrom; !d.isAfter(rangeTo); d = d.plusDays(1)) {
+                boolean eligible = d.isBefore(today) && (regDate == null || !d.isBefore(regDate));
+                if (!eligible) continue;
+                if (secondsByDay.getOrDefault(d, 0) <= 0 && cheatWeeks.add(d.with(DayOfWeek.MONDAY))) {
+                    cheatDays.add(d);
+                }
+            }
+
+            List<RatingDto.DailySummaryMonthDto.Day> days = new ArrayList<>();
+            double sumPercent = 0;
+            int avgCount = 0;
+            int cheatCount = 0;
+            LocalDate bestDate = null;
+            int bestPercent = 0;
+            for (LocalDate d = monthStart; !d.isAfter(monthEnd); d = d.plusDays(1)) {
+                boolean isToday = d.equals(today);
+                boolean future = d.isAfter(today);
+                boolean beforeStart = !future && !isToday && regDate != null && d.isBefore(regDate);
+                boolean cheat = cheatDays.contains(d);
+                RatingDto.DailySummaryMonthDto.Day.DayBuilder b = RatingDto.DailySummaryMonthDto.Day.builder()
+                        .date(d.toString()).cheatDay(cheat).today(isToday).future(future).beforeStart(beforeStart);
+                if (future || beforeStart) {
+                    days.add(b.goalPercent(0).minutes(0).words(0)
+                            .minutesGoal(minutesGoal).wordsGoal(wordsGoal).build());
+                    continue;
+                }
+                int percentInt;
+                if (isToday) {
+                    int mins = todaySeconds / 60;
+                    percentInt = (int) Math.round(liveGoalPercent(mins, minutesGoal, todayWords, wordsGoal));
+                    b.minutes(mins).words(todayWords).minutesGoal(minutesGoal).wordsGoal(wordsGoal);
+                } else {
+                    int secs = secondsByDay.getOrDefault(d, 0);
+                    DailySummaryRepository.DayPercent h = histByDay.get(d);
+                    double percent = pastDayPercent(h, secs, minutesGoal);
+                    percentInt = (int) Math.round(percent);
+                    b.minutes((int) Math.round(secs / 60.0))
+                            .words(h != null ? h.wordsDone() : 0)
+                            .minutesGoal(h != null ? h.minutesGoal() : minutesGoal)
+                            .wordsGoal(h != null ? h.wordsGoal() : wordsGoal);
+                    if (cheat) {
+                        cheatCount++;
+                    } else {
+                        sumPercent += percent;
+                        avgCount++;
+                    }
+                }
+                if (!cheat && percentInt > 0 && percentInt >= bestPercent) {
+                    bestPercent = percentInt;
+                    bestDate = d;
+                }
+                days.add(b.goalPercent(percentInt).build());
+            }
+
+            return RatingDto.DailySummaryMonthDto.builder()
+                    .month(month.toString())
+                    .minMonth(minMonth.toString())
+                    .maxMonth(maxMonth.toString())
+                    .minutesGoal(minutesGoal)
+                    .wordsGoal(wordsGoal)
+                    .days(days)
+                    .avgPercent(avgCount > 0 ? (int) Math.round(sumPercent / avgCount) : null)
+                    .bestDay(bestDate == null ? null : RatingDto.DailySummaryMonthDto.BestDay.builder()
+                            .date(bestDate.toString()).percent(bestPercent).build())
+                    .cheatDaysCount(cheatCount)
+                    .build();
+        });
+    }
+
+    /** Mehmon / topilmagan foydalanuvchi: so'ralgan oy kunlari nol bilan. */
+    private static RatingDto.DailySummaryMonthDto emptyMonth(java.time.YearMonth month,
+                                                             java.time.YearMonth current, LocalDate today) {
+        List<RatingDto.DailySummaryMonthDto.Day> days = new ArrayList<>();
+        for (LocalDate d = month.atDay(1); !d.isAfter(month.atEndOfMonth()); d = d.plusDays(1)) {
+            days.add(RatingDto.DailySummaryMonthDto.Day.builder()
+                    .date(d.toString()).goalPercent(0).minutes(0).words(0)
+                    .minutesGoal(DEFAULT_MINUTES_GOAL).wordsGoal(DEFAULT_WORDS_GOAL)
+                    .cheatDay(false).today(d.equals(today)).future(d.isAfter(today)).beforeStart(false)
+                    .build());
+        }
+        return RatingDto.DailySummaryMonthDto.builder()
+                .month(month.toString())
+                .minMonth(current.toString())
+                .maxMonth(current.toString())
+                .minutesGoal(DEFAULT_MINUTES_GOAL)
+                .wordsGoal(DEFAULT_WORDS_GOAL)
+                .days(days)
+                .avgPercent(null)
+                .bestDay(null)
+                .cheatDaysCount(0)
                 .build();
     }
 

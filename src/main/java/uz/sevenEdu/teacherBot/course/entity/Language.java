@@ -21,6 +21,7 @@ public class Language {
     private String flagImage;
     private String coverImage;    // til kartasi muqovasi (16:9), admin yuklaydi
     private String description;
+    private String themeColor;    // til mavzu rangi (#RRGGBB), null — standart ko'rinish
     private String flagEmoji;
     private Boolean enabled;
     private Integer orderIndex;   // ko'rsatish tartibi (admin drag&drop bilan sozlaydi)
