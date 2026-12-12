@@ -112,12 +112,14 @@ public class DailySummaryService {
             int cheatCount = 0;
             if (days > 0) {
                 double sumPercent = 0;
-                Set<LocalDate> cheatWeeks = new HashSet<>();
+                // Cheat kun: har Du–Ya haftasida bitta 0 daqiqali kun (yakshanba bo'lsa — yakshanba,
+                // aks holda birinchisi) — ikkala o'rtachadan chiqariladi.
+                Set<LocalDate> cheatSet = pickCheatDays(from, end,
+                        d -> secondsByDay.getOrDefault(d, 0) <= 0);
                 for (LocalDate d = from; !d.isAfter(end); d = d.plusDays(1)) {
                     int secs = secondsByDay.getOrDefault(d, 0);
                     sumSeconds += secs;
-                    // Cheat kun: Du–Ya haftasidagi birinchi 0 daqiqali kun — ikkala o'rtachadan chiqariladi.
-                    boolean cheat = secs <= 0 && cheatWeeks.add(d.with(DayOfWeek.MONDAY));
+                    boolean cheat = cheatSet.contains(d);
                     DailySummaryRepository.DayPercent h = histByDay.get(d);
                     double percent = pastDayPercent(h, secs, minutesGoal);
                     if (cheat) cheatCount++;
@@ -344,16 +346,11 @@ public class DailySummaryService {
             int todayWords = t.getT4().intValue();
             int todaySeconds = t.getT5();
 
-            // Cheat kunlar: har Du–Ya haftasida birinchi o'tgan (bugun/kelajak/ro'yxatdan oldin emas) 0 daqiqali kun.
-            Set<LocalDate> cheatDays = new HashSet<>();
-            Set<LocalDate> cheatWeeks = new HashSet<>();
-            for (LocalDate d = rangeFrom; !d.isAfter(rangeTo); d = d.plusDays(1)) {
-                boolean eligible = d.isBefore(today) && (regDate == null || !d.isBefore(regDate));
-                if (!eligible) continue;
-                if (secondsByDay.getOrDefault(d, 0) <= 0 && cheatWeeks.add(d.with(DayOfWeek.MONDAY))) {
-                    cheatDays.add(d);
-                }
-            }
+            // Cheat kunlar: har Du–Ya haftasida bitta o'tgan (bugun/kelajak/ro'yxatdan oldin emas)
+            // 0 daqiqali kun — yakshanba bo'lsa yakshanba, aks holda birinchisi.
+            Set<LocalDate> cheatDays = pickCheatDays(rangeFrom, rangeTo,
+                    d -> d.isBefore(today) && (regDate == null || !d.isBefore(regDate))
+                            && secondsByDay.getOrDefault(d, 0) <= 0);
 
             List<RatingDto.DailySummaryMonthDto.Day> days = new ArrayList<>();
             double sumPercent = 0;
@@ -493,5 +490,21 @@ public class DailySummaryService {
                 .computedAt(LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
                         .toInstant(ZoneOffset.UTC).toString())
                 .build();
+    }
+
+    /**
+     * Har Du–Ya haftasi uchun bitta cheat kun: [missed] shartiga mos kunlardan yakshanba bo'lsa —
+     * yakshanba (ustuvor), aks holda haftaning birinchi mos kuni.
+     */
+    static Set<LocalDate> pickCheatDays(LocalDate from, LocalDate to,
+                                        java.util.function.Predicate<LocalDate> missed) {
+        Map<LocalDate, LocalDate> byWeek = new HashMap<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            if (!missed.test(d)) continue;
+            LocalDate week = d.with(DayOfWeek.MONDAY);
+            LocalDate cur = byWeek.get(week);
+            if (cur == null || d.getDayOfWeek() == DayOfWeek.SUNDAY) byWeek.put(week, d);
+        }
+        return new HashSet<>(byWeek.values());
     }
 }
