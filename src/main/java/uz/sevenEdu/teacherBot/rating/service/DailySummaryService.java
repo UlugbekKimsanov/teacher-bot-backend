@@ -114,7 +114,7 @@ public class DailySummaryService {
                 double sumPercent = 0;
                 // Cheat kun: har Du–Ya haftasida bitta 0 daqiqali kun (yakshanba bo'lsa — yakshanba,
                 // aks holda birinchisi) — ikkala o'rtachadan chiqariladi.
-                Set<LocalDate> cheatSet = pickCheatDays(from, end,
+                Set<LocalDate> cheatSet = pickCheatDays(from, end, today,
                         d -> secondsByDay.getOrDefault(d, 0) <= 0);
                 for (LocalDate d = from; !d.isAfter(end); d = d.plusDays(1)) {
                     int secs = secondsByDay.getOrDefault(d, 0);
@@ -348,7 +348,7 @@ public class DailySummaryService {
 
             // Cheat kunlar: har Du–Ya haftasida bitta o'tgan (bugun/kelajak/ro'yxatdan oldin emas)
             // 0 daqiqali kun — yakshanba bo'lsa yakshanba, aks holda birinchisi.
-            Set<LocalDate> cheatDays = pickCheatDays(rangeFrom, rangeTo,
+            Set<LocalDate> cheatDays = pickCheatDays(rangeFrom, rangeTo, today,
                     d -> d.isBefore(today) && (regDate == null || !d.isBefore(regDate))
                             && secondsByDay.getOrDefault(d, 0) <= 0);
 
@@ -493,15 +493,18 @@ public class DailySummaryService {
     }
 
     /**
-     * Har Du–Ya haftasi uchun bitta cheat kun: [missed] shartiga mos kunlardan yakshanba bo'lsa —
-     * yakshanba (ustuvor), aks holda haftaning birinchi mos kuni.
+     * Har Du–Ya haftasi uchun bitta cheat kun. Yakshanba ustuvor: hafta yakshanbasi hali
+     * o'tmagan bo'lsa (bugun yoki kelajak) — cheat hali berilmaydi (yakshanba uchun saqlanadi).
+     * Hafta tugagach: yakshanba [missed] bo'lsa — yakshanba, aks holda haftaning birinchi mos kuni.
      */
-    static Set<LocalDate> pickCheatDays(LocalDate from, LocalDate to,
+    static Set<LocalDate> pickCheatDays(LocalDate from, LocalDate to, LocalDate today,
                                         java.util.function.Predicate<LocalDate> missed) {
         Map<LocalDate, LocalDate> byWeek = new HashMap<>();
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
-            if (!missed.test(d)) continue;
             LocalDate week = d.with(DayOfWeek.MONDAY);
+            LocalDate sunday = week.plusDays(6);
+            if (!sunday.isBefore(today)) continue; // hafta tugamagan — yakshanba kutiladi
+            if (!missed.test(d)) continue;
             LocalDate cur = byWeek.get(week);
             if (cur == null || d.getDayOfWeek() == DayOfWeek.SUNDAY) byWeek.put(week, d);
         }
