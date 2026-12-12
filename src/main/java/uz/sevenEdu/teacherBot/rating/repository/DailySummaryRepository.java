@@ -125,6 +125,17 @@ public class DailySummaryRepository {
                 .all();
     }
 
+    /** Oraliqda attendance yozuvi bor sanalar (getStreak bilan bir xil manba: attendance.attended_at). */
+    public Flux<LocalDate> attendedDates(Long userId, LocalDate from, LocalDate to) {
+        return databaseClient.sql("SELECT DISTINCT attended_at FROM attendance "
+                        + "WHERE user_id = :uid AND attended_at BETWEEN :f AND :t")
+                .bind("uid", userId)
+                .bind("f", from)
+                .bind("t", to)
+                .map((row, meta) -> row.get("attended_at", LocalDate.class))
+                .all();
+    }
+
     /** Barcha yakunlangan darslar; bo'lim mavjudligi LessonServiceImpl.checkAndComplete bilan bir xil
      *  mezon: vocabulary / questions / exercises jadvallarida shu dars uchun yozuv bor-yo'qligi. */
     public Flux<CompletedLesson> completedLessons(Long userId) {

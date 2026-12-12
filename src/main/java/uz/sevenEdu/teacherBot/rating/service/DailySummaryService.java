@@ -44,6 +44,7 @@ public class DailySummaryService {
     private final DailySummaryRepository repository;
     private final uz.sevenEdu.teacherBot.lesson.repository.VocabularyRepository vocabularyRepository;
     private final uz.sevenEdu.teacherBot.rating.repository.DailyActivityRepository dailyActivityRepository;
+    private final RatingService ratingService;
 
     public static LocalDate todayTashkent() {
         return LocalDate.now(TASHKENT);
@@ -305,7 +306,8 @@ public class DailySummaryService {
                         return Mono.<RatingDto.DailySummaryMonthDto>error(
                                 new BadRequestException("Bu oy uchun ma'lumot yo'q"));
                     }
-                    return computeMonth(userId, month, minMonth, current, today, regDate);
+                    return computeMonth(userId, month, minMonth, current, today, regDate)
+                            .flatMap(dto -> withAttendanceAndStreak(userId, dto, month));
                 })
                 .switchIfEmpty(Mono.defer(() -> Mono.just(emptyMonth(month, current, today))));
     }
@@ -413,6 +415,29 @@ public class DailySummaryService {
         });
     }
 
+    /**
+     * Oy kunlariga attended (attendance jadvalida shu sana bor-yo'qligi — getStreak manbai) va
+     * joriy/eng uzun streak (RatingService.getStreak natijasi) qo'shadi. Kelajak/ro'yxatdan oldin — false.
+     */
+    private Mono<RatingDto.DailySummaryMonthDto> withAttendanceAndStreak(Long userId,
+                                                                        RatingDto.DailySummaryMonthDto dto,
+                                                                        java.time.YearMonth month) {
+        Mono<Set<LocalDate>> attendedMono = repository
+                .attendedDates(userId, month.atDay(1), month.atEndOfMonth())
+                .collect(java.util.stream.Collectors.toSet());
+        Mono<RatingDto.StreakDto> streakMono = ratingService.getStreak(userId);
+        return Mono.zip(attendedMono, streakMono).map(t -> {
+            Set<LocalDate> attended = t.getT1();
+            for (RatingDto.DailySummaryMonthDto.Day d : dto.getDays()) {
+                d.setAttended(!d.isFuture() && !d.isBeforeStart()
+                        && attended.contains(LocalDate.parse(d.getDate())));
+            }
+            dto.setCurrentStreak(t.getT2().getCurrentStreak());
+            dto.setLongestStreak(t.getT2().getLongestStreak());
+            return dto;
+        });
+    }
+
     /** Mehmon / topilmagan foydalanuvchi: so'ralgan oy kunlari nol bilan. */
     private static RatingDto.DailySummaryMonthDto emptyMonth(java.time.YearMonth month,
                                                              java.time.YearMonth current, LocalDate today) {
@@ -422,6 +447,7 @@ public class DailySummaryService {
                     .date(d.toString()).goalPercent(0).minutes(0).words(0)
                     .minutesGoal(DEFAULT_MINUTES_GOAL).wordsGoal(DEFAULT_WORDS_GOAL)
                     .cheatDay(false).today(d.equals(today)).future(d.isAfter(today)).beforeStart(false)
+                    .attended(false)
                     .build());
         }
         return RatingDto.DailySummaryMonthDto.builder()

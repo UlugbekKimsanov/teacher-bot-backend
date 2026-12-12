@@ -186,6 +186,8 @@ public class RatingDto {
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
         private BestDay bestDay;            // eng yuqori foizli kun; hammasi 0 bo'lsa null
         private int cheatDaysCount;
+        private int currentStreak;          // RatingService.getStreak bilan bir xil (mehmon — 0)
+        private int longestStreak;
 
         @Data @Builder
         public static class Day {
@@ -199,6 +201,7 @@ public class RatingDto {
             private boolean today;
             private boolean future;
             private boolean beforeStart;
+            private boolean attended;       // shu sanada attendance yozuvi bor (kelajak/ro'yxatdan oldin — false)
         }
 
         @Data @Builder
