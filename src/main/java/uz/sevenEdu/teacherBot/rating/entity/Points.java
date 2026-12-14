@@ -17,5 +17,8 @@ public class Points {
     private Long userId;
     private String activity;
     private Integer amount;
+    /** Dars bo'limi balli uchun — qaysi dars/kursdan (yutuq ballarida NULL). */
+    private Long lessonId;
+    private Long courseId;
     private LocalDateTime createdAt;
 }

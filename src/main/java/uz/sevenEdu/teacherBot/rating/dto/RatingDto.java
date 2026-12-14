@@ -56,19 +56,37 @@ public class RatingDto {
         private List<String> cheatDays;
     }
 
+    /** GET /rating/leaderboard?month=YYYY-MM&courseId= — oylik umumiy yoki kurs reytingi. */
     @Data @Builder
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
     public static class LeaderboardDto {
-        private List<LeaderboardEntry> entries;
-        private int myRank;
+        private List<LeaderboardEntry> entries; // top-50
+        private int myRank;                     // 0 — shu oyda (kursda) ball yo'q / reytingda emas
+        private long myPoints;
+        private String month;                   // YYYY-MM (Toshkent oyi)
+        private Long courseId;                  // null — umumiy reyting
+        private long totalParticipants;         // davrda >0 ball to'plagan o'quvchilar soni
 
         @Data @Builder
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
         public static class LeaderboardEntry {
             private int rank;
             private String name;
             private int points;
+            @com.fasterxml.jackson.annotation.JsonProperty("isMe")
             private boolean isMe;
             private String avatarInitials;
+            private String avatarUrl;           // public URL ("/files/...") yoki null
         }
+    }
+
+    /** GET /rating/leaderboard/courses — reyting tablari uchun yozilgan kurslar. */
+    @Data @Builder
+    public static class LeaderboardCourseDto {
+        private Long courseId;
+        private String name;
+        private String languageFlag;
+        private String languageName;
     }
 
     @Data @Builder

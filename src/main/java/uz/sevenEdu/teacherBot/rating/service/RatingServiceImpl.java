@@ -11,6 +11,7 @@ import uz.sevenEdu.teacherBot.lesson.repository.UserLessonRepository;
 import uz.sevenEdu.teacherBot.rating.dto.RatingDto;
 import uz.sevenEdu.teacherBot.rating.repository.AttendanceRepository;
 import uz.sevenEdu.teacherBot.rating.repository.CertificateRepository;
+import uz.sevenEdu.teacherBot.rating.repository.LeaderboardRepository;
 import uz.sevenEdu.teacherBot.rating.repository.PointsRepository;
 import uz.sevenEdu.teacherBot.user.entity.BaseUser;
 import uz.sevenEdu.teacherBot.user.enums.UserRole;
@@ -31,6 +32,7 @@ public class RatingServiceImpl implements RatingService {
     private final UserLessonRepository userLessonRepository;
     private final UserCourseRepository userCourseRepository;
     private final UserRepository userRepository;
+    private final uz.sevenEdu.teacherBot.rating.repository.LeaderboardRepository leaderboardRepository;
     private final uz.sevenEdu.teacherBot.lesson.repository.VocabularyRepository vocabularyRepository;
     private final uz.sevenEdu.teacherBot.rating.repository.UserGoalSettingsRepository goalSettingsRepository;
     private final uz.sevenEdu.teacherBot.rating.repository.DailyActivityRepository dailyActivityRepository;
@@ -239,41 +241,93 @@ public class RatingServiceImpl implements RatingService {
                 .then();
     }
 
+    private static final java.time.ZoneId TASHKENT = java.time.ZoneId.of("Asia/Tashkent");
+    private static final java.util.regex.Pattern MONTH_PATTERN = java.util.regex.Pattern.compile("\\d{4}-\\d{2}");
+    private static final int LEADERBOARD_LIMIT = 50;
+
+    /**
+     * Oylik reyting. Oy chegaralari Toshkent vaqtida olinadi va points.created_at (server
+     * LocalDateTime, UTC) bilan solishtirish uchun UTC'ga o'tkaziladi.
+     * courseId null — umumiy (barcha ballar, yutuqlar ham), aks holda faqat shu kurs dars ballari.
+     */
     @Override
-    public Mono<RatingDto.LeaderboardDto> getLeaderboard(Long currentUserId) {
-        // N+1 o'rniga bitta GROUP BY agregat so'rov (top-50).
-        return pointsRepository.findTop50Leaderboard().collectList()
-                .flatMap(rows -> {
-                    List<RatingDto.LeaderboardDto.LeaderboardEntry> entries = new ArrayList<>();
-                    int myRank = 0;
-                    for (int i = 0; i < rows.size(); i++) {
-                        var r = rows.get(i);
-                        boolean isMe = r.getId() != null && r.getId().equals(currentUserId);
-                        if (isMe) myRank = i + 1;
-                        String fn = r.getFirstName() != null ? r.getFirstName() : "";
-                        String ln = r.getLastName() != null ? r.getLastName() : "";
-                        String initials = ((fn.isEmpty() ? "" : fn.substring(0, 1)) +
-                                (ln.isEmpty() ? "" : ln.substring(0, 1))).toUpperCase();
-                        entries.add(RatingDto.LeaderboardDto.LeaderboardEntry.builder()
-                                .rank(i + 1)
-                                .name((fn + " " + ln).trim())
-                                .points(r.getTotal() != null ? r.getTotal().intValue() : 0)
-                                .isMe(isMe)
-                                .avatarInitials(initials)
-                                .build());
-                    }
-                    if (myRank > 0) {
-                        return Mono.just(RatingDto.LeaderboardDto.builder()
-                                .entries(entries).myRank(myRank).build());
-                    }
-                    // Top-50 dan tashqarida — rankni alohida (2 ta yengil so'rov) hisoblaymiz.
-                    return pointsRepository.sumByUserId(currentUserId).defaultIfEmpty(0L)
-                            .flatMap(myTotal -> pointsRepository.countRankedAbove(myTotal)
-                                    .map(above -> RatingDto.LeaderboardDto.builder()
-                                            .entries(entries)
-                                            .myRank(above.intValue() + 1)
-                                            .build()));
-                });
+    public Mono<RatingDto.LeaderboardDto> getLeaderboard(Long currentUserId, String monthParam, Long courseId) {
+        java.time.YearMonth current = java.time.YearMonth.now(TASHKENT);
+        java.time.YearMonth month;
+        if (monthParam == null || monthParam.isBlank()) {
+            month = current;
+        } else {
+            String m = monthParam.trim();
+            if (!MONTH_PATTERN.matcher(m).matches()) {
+                return Mono.error(new uz.sevenEdu.teacherBot.common.exception.BadRequestException(
+                        "Oy formati noto'g'ri (YYYY-MM)"));
+            }
+            try {
+                month = java.time.YearMonth.parse(m);
+            } catch (java.time.format.DateTimeParseException e) {
+                return Mono.error(new uz.sevenEdu.teacherBot.common.exception.BadRequestException(
+                        "Oy formati noto'g'ri (YYYY-MM)"));
+            }
+        }
+        final java.time.YearMonth ym = month;
+        final Long course = courseId != null && courseId > 0 ? courseId : null;
+        java.time.LocalDateTime from = toUtc(ym.atDay(1));
+        java.time.LocalDateTime to = toUtc(ym.plusMonths(1).atDay(1));
+        Long uid = currentUserId != null ? currentUserId : 0L;
+
+        Mono<List<LeaderboardRepository.Row>> topMono =
+                leaderboardRepository.top(from, to, course, LEADERBOARD_LIMIT).collectList();
+        Mono<LeaderboardRepository.MyStanding> meMono =
+                leaderboardRepository.standing(uid, from, to, course);
+        return Mono.zip(topMono, meMono).map(t -> {
+            List<RatingDto.LeaderboardDto.LeaderboardEntry> entries = new ArrayList<>();
+            List<LeaderboardRepository.Row> rows = t.getT1();
+            for (int i = 0; i < rows.size(); i++) {
+                var r = rows.get(i);
+                String fn = r.firstName() != null ? r.firstName().trim() : "";
+                String ln = r.lastName() != null ? r.lastName().trim() : "";
+                String initials = ((fn.isEmpty() ? "" : fn.substring(0, 1)) +
+                        (ln.isEmpty() ? "" : ln.substring(0, 1))).toUpperCase();
+                entries.add(RatingDto.LeaderboardDto.LeaderboardEntry.builder()
+                        .rank(i + 1)
+                        .name((fn + " " + ln).trim())
+                        .points((int) Math.min(Integer.MAX_VALUE, r.total()))
+                        .isMe(r.id() != null && r.id().equals(uid))
+                        .avatarInitials(initials)
+                        .avatarUrl(uz.sevenEdu.teacherBot.user.dto.AuthResponse.publicAvatar(r.avatarUrl()))
+                        .build());
+            }
+            var me = t.getT2();
+            return RatingDto.LeaderboardDto.builder()
+                    .entries(entries)
+                    .myRank((int) me.rank())
+                    .myPoints(me.points())
+                    .month(ym.toString())
+                    .courseId(course)
+                    .totalParticipants(me.participants())
+                    .build();
+        });
+    }
+
+    /** Toshkent kunining boshlanishi → UTC LocalDateTime (points.created_at bilan bir xil). */
+    private static java.time.LocalDateTime toUtc(LocalDate tashkentDate) {
+        return tashkentDate.atStartOfDay(TASHKENT)
+                .withZoneSameInstant(java.time.ZoneOffset.UTC)
+                .toLocalDateTime();
+    }
+
+    @Override
+    public Flux<RatingDto.LeaderboardCourseDto> getLeaderboardCourses(Long userId) {
+        if (userId == null || uz.sevenEdu.teacherBot.common.util.GuestUtil.isGuest(userId)) {
+            return Flux.empty();
+        }
+        return leaderboardRepository.enrolledCourses(userId)
+                .map(c -> RatingDto.LeaderboardCourseDto.builder()
+                        .courseId(c.courseId())
+                        .name(c.name())
+                        .languageFlag(c.languageFlag())
+                        .languageName(c.languageName())
+                        .build());
     }
 
     @Override

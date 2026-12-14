@@ -11,7 +11,11 @@ public interface RatingService {
     Flux<RatingDto.CertificateDto> getCertificates(Long userId);
     Mono<RatingDto.StreakDto> getStreak(Long userId);
     Mono<Void> recordAttendance(Long userId);
-    Mono<RatingDto.LeaderboardDto> getLeaderboard(Long userId);
+    /** Oylik reyting: [month] — "YYYY-MM" (null — joriy Toshkent oyi), [courseId] null — umumiy. */
+    Mono<RatingDto.LeaderboardDto> getLeaderboard(Long userId, String month, Long courseId);
+
+    /** Reyting tablari uchun foydalanuvchi yozilgan kurslar. */
+    Flux<RatingDto.LeaderboardCourseDto> getLeaderboardCourses(Long userId);
     Mono<RatingDto.DailyGoalsDto> getDailyGoals(Long userId);
 
     /** Ilovada o'tkazilgan vaqtni (sekund) bugungi faollikka qo'shadi. */

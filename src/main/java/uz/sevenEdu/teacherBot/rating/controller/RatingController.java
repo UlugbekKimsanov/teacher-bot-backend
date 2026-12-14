@@ -89,10 +89,20 @@ public class RatingController {
         return ratingService.recordAttendance(userId).thenReturn(ApiResponse.ok("recorded"));
     }
 
+    /** Oylik reyting: ?month=YYYY-MM (standart — joriy Toshkent oyi), ?courseId= (yo'q — umumiy). */
     @GetMapping("/leaderboard")
-    public Mono<ApiResponse<RatingDto.LeaderboardDto>> getLeaderboard(Authentication auth) {
+    public Mono<ApiResponse<RatingDto.LeaderboardDto>> getLeaderboard(
+            @RequestParam(value = "month", required = false) String month,
+            @RequestParam(value = "courseId", required = false) Long courseId,
+            Authentication auth) {
         Long userId = getUserId(auth);
-        return ratingService.getLeaderboard(userId != null ? userId : 0L).map(ApiResponse::ok);
+        return ratingService.getLeaderboard(userId != null ? userId : 0L, month, courseId).map(ApiResponse::ok);
+    }
+
+    /** Reyting tablari: foydalanuvchi yozilgan kurslar. */
+    @GetMapping("/leaderboard/courses")
+    public Mono<ApiResponse<List<RatingDto.LeaderboardCourseDto>>> getLeaderboardCourses(Authentication auth) {
+        return ratingService.getLeaderboardCourses(getUserId(auth)).collectList().map(ApiResponse::ok);
     }
 
     @GetMapping("/achievements")

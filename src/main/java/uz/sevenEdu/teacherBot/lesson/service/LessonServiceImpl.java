@@ -219,7 +219,7 @@ public class LessonServiceImpl implements LessonService {
                                 int best = Math.max(prev, pct);
                                 ul.setTestScore(best);
                                 return checkAndComplete(ul, lessonId, userId)
-                                        .then(awardPoints(userId, "Test — Dars", best / 10 - prev / 10))
+                                        .then(awardPoints(userId, lessonId, "Test — Dars", best / 10 - prev / 10))
                                         .then(buildResult(pct, userId, items));
                             });
                 });
@@ -302,7 +302,7 @@ public class LessonServiceImpl implements LessonService {
                                 int best = Math.max(prev, pct);
                                 ul.setExerciseScore(best);
                                 return checkAndComplete(ul, lessonId, userId)
-                                        .then(awardPoints(userId, "Mashq — Dars", best / 10 - prev / 10))
+                                        .then(awardPoints(userId, lessonId, "Mashq — Dars", best / 10 - prev / 10))
                                         .then(buildResult(pct, userId, items));
                             });
                 });
@@ -323,7 +323,7 @@ public class LessonServiceImpl implements LessonService {
                                 int best = Math.max(prev, pct);
                                 ul.setVocabScore(best);
                                 return checkAndComplete(ul, lessonId, userId)
-                                        .then(awardPoints(userId, "Lug'at — Dars", best / 10 - prev / 10))
+                                        .then(awardPoints(userId, lessonId, "Lug'at — Dars", best / 10 - prev / 10))
                                         .then(buildResult(pct, userId));
                             });
                 });
@@ -408,14 +408,21 @@ public class LessonServiceImpl implements LessonService {
      * Shu bilan bitta modulni qayta-qayta topshirib ball yig'ish (farming) yopiladi —
      * modul bo'yicha jami ball hech qachon eng yaxshi natija ballidan oshmaydi.
      */
-    private Mono<Void> awardPoints(Long userId, String activity, int points) {
+    private Mono<Void> awardPoints(Long userId, Long lessonId, String activity, int points) {
         if (points <= 0) return Mono.empty();
-        return pointsRepository.save(uz.sevenEdu.teacherBot.rating.entity.Points.builder()
-                .userId(userId)
-                .activity(activity)
-                .amount(points)
-                .createdAt(LocalDateTime.now())
-                .build()).then();
+        // Kurs bo'yicha oylik reyting uchun ball dars va kursga bog'lanadi.
+        return lessonRepository.findById(lessonId)
+                .map(l -> java.util.Optional.ofNullable(l.getCourseId()))
+                .defaultIfEmpty(java.util.Optional.empty())
+                .flatMap(courseId -> pointsRepository.save(uz.sevenEdu.teacherBot.rating.entity.Points.builder()
+                        .userId(userId)
+                        .lessonId(lessonId)
+                        .courseId(courseId.orElse(null))
+                        .activity(activity)
+                        .amount(points)
+                        .createdAt(LocalDateTime.now())
+                        .build()))
+                .then();
     }
 
     private Mono<SubmitResultDto> buildResult(int pct, Long userId) {
