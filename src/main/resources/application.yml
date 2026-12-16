@@ -108,7 +108,9 @@ app:
   # "AI ustoz" (Google Gemini). Kalit bo'sh bo'lsa funksiya o'chiq (enabled=false, ask - 503).
   ai-teacher:
     gemini-api-key: ${GEMINI_API_KEY:}
-    gemini-model: ${GEMINI_MODEL:gemini-flash-lite-latest}
+    # Zaxira modellar zanjiri (o'zbek tili sifati bo'yicha tartib). Bo'sh — koddagi standart zanjir.
+    # Format: gemini:<model>,cf:<workers-ai-model>,...
+    models: ${AI_TEACHER_MODELS:}
     daily-limit: ${AI_TEACHER_DAILY_LIMIT:30}
     # Proxy (Cloudflare Worker) — server Gemini bloklangan hududda bo'lgani uchun.
     gemini-base-url: ${GEMINI_BASE_URL:}
