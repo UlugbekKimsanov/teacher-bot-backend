@@ -105,6 +105,11 @@ app:
   google:
     # Google Sign-In Web OAuth client ID(lar)i, vergul bilan ajratiladi.
     oauth-client-ids: ${GOOGLE_OAUTH_CLIENT_IDS:}
+  # "AI ustoz" (Google Gemini). Kalit bo'sh bo'lsa funksiya o'chiq (enabled=false, ask - 503).
+  ai-teacher:
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-flash-latest}
+    daily-limit: ${AI_TEACHER_DAILY_LIMIT:30}
   # Har kuni 09:00 (Toshkent) barcha o'quvchilarga "ilovaga kiring" push eslatmasi
   # (DailyTestReminderScheduler). O'chirish: enabled: false
   daily-reminder:
