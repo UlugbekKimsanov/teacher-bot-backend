@@ -31,6 +31,10 @@ import uz.sevenEdu.teacherBot.user.enums.UserRole;
 import uz.sevenEdu.teacherBot.user.repository.UserRepository;
 
 import java.time.LocalDate;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
+import java.time.Instant;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -69,6 +73,22 @@ public class AiTeacherService {
     private final UserCourseRepository userCourseRepository;
     private final int dailyLimit;
 
+    /** Dars konteksti (system instruction) keshi — har savolda bazadan qayta yig'ilmaydi. */
+    private static final Duration CONTEXT_TTL = Duration.ofMinutes(10);
+    private final Map<Long, Cached> contextCache = new ConcurrentHashMap<>();
+
+    /**
+     * Tayyor javoblar keshi: bir darsdagi bir xil BIRINCHI savol (suhbat tarixisiz) — masalan
+     * tayyor savol tugmalari — AI'ni qayta chaqirmasdan darhol qaytariladi (tezlik + kvota tejash).
+     */
+    private static final Duration ANSWER_TTL = Duration.ofHours(24);
+    private static final int ANSWER_CACHE_MAX = 5000;
+    private final Map<String, Cached> answerCache = new ConcurrentHashMap<>();
+
+    private record Cached(String value, Instant expiresAt) {
+        boolean fresh() { return Instant.now().isBefore(expiresAt); }
+    }
+
     public AiTeacherService(AiTeacherMessageRepository messageRepository,
                             GeminiClient geminiClient,
                             UserRepository userRepository,
@@ -78,7 +98,7 @@ public class AiTeacherService {
                             SubjectRepository subjectRepository,
                             VocabularyRepository vocabularyRepository,
                             UserCourseRepository userCourseRepository,
-                            @Value("${app.ai-teacher.daily-limit:30}") int dailyLimit) {
+                            @Value("${app.ai-teacher.daily-limit:100}") int dailyLimit) {
         this.messageRepository = messageRepository;
         this.geminiClient = geminiClient;
         this.userRepository = userRepository;
@@ -132,30 +152,64 @@ public class AiTeacherService {
         }
         Long userId = user.getId();
 
+        if (!geminiClient.isConfigured()) {
+            return Mono.error(new ServiceUnavailableException("AI ustoz hozircha mavjud emas"));
+        }
+
         return lessonRepository.findById(lessonId)
                 .switchIfEmpty(Mono.error(new NotFoundException("Dars topilmadi")))
-                .flatMap(lesson -> checkAccess(user, lesson).thenReturn(lesson))
-                .flatMap(lesson -> {
-                    if (!geminiClient.isConfigured()) {
-                        return Mono.<AskResponse>error(new ServiceUnavailableException("AI ustoz hozircha mavjud emas"));
+                // Ruxsat, kunlik limit, kontekst va suhbat tarixi — parallel.
+                .flatMap(lesson -> Mono.zip(
+                        checkAccess(user, lesson).thenReturn(true),
+                        countToday(userId),
+                        systemInstruction(lesson),
+                        loadConversation(userId, lessonId)))
+                .flatMap(t -> {
+                    long used = t.getT2();
+                    if (used >= dailyLimit) {
+                        return Mono.<AskResponse>error(new TooManyRequestsException(
+                                "Bugungi savollar limiti tugadi. Ertaga yana so'rashingiz mumkin."));
                     }
-                    return countToday(userId).flatMap(used -> {
-                        if (used >= dailyLimit) {
-                            return Mono.<AskResponse>error(new TooManyRequestsException(
-                                    "Bugungi savollar limiti tugadi. Ertaga yana so'rashingiz mumkin."));
-                        }
-                        return Mono.zip(buildSystemInstruction(lesson), loadConversation(userId, lessonId))
-                                .flatMap(t -> callGemini(t.getT1(), t.getT2(), question))
-                                .flatMap(answer -> messageRepository.insert(userId, lessonId, question, answer))
-                                .map(saved -> AskResponse.builder()
-                                        .id(saved.getId())
-                                        .question(saved.getQuestion())
-                                        .answer(saved.getAnswer())
-                                        .createdAt(iso(saved.getCreatedAt()))
-                                        .remainingToday(remaining(used + 1))
-                                        .build());
-                    });
+                    List<GeminiClient.Turn> history = t.getT4();
+                    String cacheKey = history.isEmpty() ? answerKey(lessonId, question) : null;
+                    Cached hit = cacheKey == null ? null : answerCache.get(cacheKey);
+                    Mono<String> answer = hit != null && hit.fresh()
+                            ? Mono.just(hit.value())
+                            : callGemini(t.getT3(), history, question)
+                                    .doOnNext(a -> rememberAnswer(cacheKey, a));
+                    return answer
+                            .flatMap(a -> messageRepository.insert(userId, lessonId, question, a))
+                            .map(saved -> AskResponse.builder()
+                                    .id(saved.getId())
+                                    .question(saved.getQuestion())
+                                    .answer(saved.getAnswer())
+                                    .createdAt(iso(saved.getCreatedAt()))
+                                    .remainingToday(remaining(used + 1))
+                                    .build());
                 });
+    }
+
+    private static String answerKey(Long lessonId, String question) {
+        String norm = question.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[\\s\\p{Punct}‘’ʻʼ`´]+", " ")
+                .trim();
+        return lessonId + "|" + norm;
+    }
+
+    private void rememberAnswer(String key, String answer) {
+        if (key == null || answer == null || FALLBACK_REPLY.equals(answer)) return;
+        if (answerCache.size() >= ANSWER_CACHE_MAX) {
+            answerCache.entrySet().removeIf(e -> !e.getValue().fresh());
+            if (answerCache.size() >= ANSWER_CACHE_MAX) answerCache.clear();
+        }
+        answerCache.put(key, new Cached(answer, Instant.now().plus(ANSWER_TTL)));
+    }
+
+    private Mono<String> systemInstruction(Lesson lesson) {
+        Cached c = contextCache.get(lesson.getId());
+        if (c != null && c.fresh()) return Mono.just(c.value());
+        return buildSystemInstruction(lesson)
+                .doOnNext(v -> contextCache.put(lesson.getId(), new Cached(v, Instant.now().plus(CONTEXT_TTL))));
     }
 
     // ── Shikoyat (Google Play AI kontent siyosati) ─────────────────

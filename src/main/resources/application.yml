@@ -111,7 +111,7 @@ app:
     # Zaxira modellar zanjiri (o'zbek tili sifati bo'yicha tartib). Bo'sh — koddagi standart zanjir.
     # Format: gemini:<model>,cf:<workers-ai-model>,...
     models: ${AI_TEACHER_MODELS:}
-    daily-limit: ${AI_TEACHER_DAILY_LIMIT:30}
+    daily-limit: ${AI_TEACHER_DAILY_LIMIT:100}
     # Proxy (Cloudflare Worker) — server Gemini bloklangan hududda bo'lgani uchun.
     gemini-base-url: ${GEMINI_BASE_URL:}
     gemini-proxy-secret: ${GEMINI_PROXY_SECRET:}

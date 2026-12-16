@@ -49,15 +49,16 @@ public class GeminiClient {
      * Kuniga 20 ta beradigan modellar (3.x Flash, 4 Hydrogen, 2.5 Flash Lite) ataylab yo'q.
      */
     private static final String DEFAULT_CHAIN = String.join(",",
-            "gemini:gemini-3.5-flash-lite",
+            // 3.1 — eng tez (~1–2 s), o'zbekchasi a'lo; 3.5 — batafsilroq, lekin ~6 s.
             "gemini:gemini-3.1-flash-lite",
+            "gemini:gemini-3.5-flash-lite",
             "gemini:gemma-4-31b-it",
             "gemini:gemma-4-26b-a4b-it",
             "cf:@cf/openai/gpt-oss-120b",
             "cf:@cf/mistralai/mistral-small-3.1-24b-instruct");
 
     /** Bitta modelga urinish uchun vaqt. */
-    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(15);
     /** Butun zanjir uchun umumiy vaqt (mobil ilova 60 s kutadi). */
     private static final Duration TOTAL_BUDGET = Duration.ofSeconds(50);
 
