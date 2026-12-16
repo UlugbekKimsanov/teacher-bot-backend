@@ -108,8 +108,11 @@ app:
   # "AI ustoz" (Google Gemini). Kalit bo'sh bo'lsa funksiya o'chiq (enabled=false, ask - 503).
   ai-teacher:
     gemini-api-key: ${GEMINI_API_KEY:}
-    gemini-model: ${GEMINI_MODEL:gemini-flash-latest}
+    gemini-model: ${GEMINI_MODEL:gemini-flash-lite-latest}
     daily-limit: ${AI_TEACHER_DAILY_LIMIT:30}
+    # Proxy (Cloudflare Worker) — server Gemini bloklangan hududda bo'lgani uchun.
+    gemini-base-url: ${GEMINI_BASE_URL:}
+    gemini-proxy-secret: ${GEMINI_PROXY_SECRET:}
   # Har kuni 09:00 (Toshkent) barcha o'quvchilarga "ilovaga kiring" push eslatmasi
   # (DailyTestReminderScheduler). O'chirish: enabled: false
   daily-reminder:

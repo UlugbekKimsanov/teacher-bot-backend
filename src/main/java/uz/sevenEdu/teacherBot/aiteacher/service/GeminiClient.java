@@ -27,7 +27,7 @@ import java.util.Set;
 @Component
 public class GeminiClient {
 
-    private static final String BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+    private static final String DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
     /** Bu sabablar bilan to'xtagan javob foydalanuvchiga ko'rsatilmaydi (xavfsizlik filtri). */
     private static final Set<String> BLOCKED_FINISH_REASONS = Set.of(
@@ -47,14 +47,22 @@ public class GeminiClient {
     public record Result(String text, boolean blocked) {}
 
     public GeminiClient(@Value("${app.ai-teacher.gemini-api-key:}") String apiKey,
-                        @Value("${app.ai-teacher.gemini-model:gemini-flash-latest}") String model) {
+                        @Value("${app.ai-teacher.gemini-model:gemini-flash-lite-latest}") String model,
+                        @Value("${app.ai-teacher.gemini-base-url:}") String baseUrl,
+                        @Value("${app.ai-teacher.gemini-proxy-secret:}") String proxySecret) {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        this.model = model == null || model.isBlank() ? "gemini-flash-latest" : model.trim();
+        this.model = model == null || model.isBlank() ? "gemini-flash-lite-latest" : model.trim();
         HttpClient http = HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 10_000)
                 .responseTimeout(TIMEOUT);
-        this.webClient = WebClient.builder()
-                .baseUrl(BASE_URL)
+        // Server Gemini qo'llab-quvvatlamaydigan hududda bo'lsa, so'rovlar proxy
+        // (Cloudflare Worker) orqali yuboriladi; proxy x-proxy-secret ni tekshiradi.
+        String base = baseUrl == null || baseUrl.isBlank() ? DEFAULT_BASE_URL : baseUrl.trim();
+        WebClient.Builder builder = WebClient.builder().baseUrl(base);
+        if (proxySecret != null && !proxySecret.isBlank()) {
+            builder.defaultHeader("x-proxy-secret", proxySecret.trim());
+        }
+        this.webClient = builder
                 .clientConnector(new ReactorClientHttpConnector(http))
                 .build();
     }
@@ -86,7 +94,7 @@ public class GeminiClient {
         // Flash modellarda "thinking" sukut bo'yicha yoqiq va maxOutputTokens byudjetini
         // yeb qo'yadi (javob bo'sh/kesilgan bo'lishi mumkin) — qisqa javoblar uchun o'chiramiz.
         // (2.5-pro'da thinkingBudget=0 ruxsat etilmaydi, shuning uchun faqat flash modellar.)
-        if (model.contains("flash")) {
+        if (model.contains("flash") && !model.contains("lite")) {
             generationConfig.put("thinkingConfig", Map.of("thinkingBudget", 0));
         }
         body.put("generationConfig", generationConfig);
