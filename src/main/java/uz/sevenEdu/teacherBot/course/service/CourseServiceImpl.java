@@ -37,6 +37,7 @@ public class CourseServiceImpl implements CourseService {
     private final uz.sevenEdu.teacherBot.common.service.FileStorageService fileStorageService;
     private final uz.sevenEdu.teacherBot.course.repository.CourseGiftBookRepository courseGiftBookRepository;
     private final uz.sevenEdu.teacherBot.books.repository.BooksRepository booksRepository;
+    private final uz.sevenEdu.teacherBot.lesson.service.LessonAccessService lessonAccessService;
 
     // Til xaritasi (id -> nom) — statik, har kurs-ro'yxat so'rovida DB urilmasligi uchun
     // 10 daqiqaga keshlanadi (Reactor cache, reaktiv-xavfsiz).
@@ -101,8 +102,9 @@ public class CourseServiceImpl implements CourseService {
                             .flatMap(exists -> {
                                 // Mavjud yozuv (masalan admin biriktirgan) — odatdagidek davom etadi
                                 if (exists) return Mono.just(course);
-                                // Premium kursga faqat to'lov orqali yozilish mumkin
-                                if (Boolean.TRUE.equals(course.getIsPremium())) {
+                                // Premium kursga faqat to'lov yoki admin orqali yoziladi
+                                // (bo'sh isPremium ham premium — LessonAccessService bilan bir xil)
+                                if (!Boolean.FALSE.equals(course.getIsPremium())) {
                                     return Mono.error(new uz.sevenEdu.teacherBot.common.exception.ForbiddenException(
                                             "Premium kurs uchun to'lov talab qilinadi"));
                                 }
@@ -264,6 +266,7 @@ public class CourseServiceImpl implements CourseService {
 
     private CourseDto toDto(Course c, String category, boolean enrolled, BigDecimal progress,
                             int completedLessons, int lessonCount, int hours, Lesson currentLesson) {
+        boolean premium = c.getIsPremium() != null ? c.getIsPremium() : true;
         return CourseDto.builder()
                 .id(c.getId())
                 .name(c.getName())
@@ -272,13 +275,14 @@ public class CourseServiceImpl implements CourseService {
                 .backgroundUrl(fileStorageService.toPublicUrl(c.getBackgroundImage()))
                 .flagEmoji(c.getFlagEmoji())
                 .goal(c.getGoal())
-                .isPremium(c.getIsPremium() != null ? c.getIsPremium() : true)
+                .isPremium(premium)
                 .price(c.getPrice())
                 .priceLabel(c.getPriceLabel())
                 .isEnrolled(enrolled)
                 .progress(progress)
                 .completedLessons(completedLessons)
                 .lessonCount(lessonCount)
+                .freeLessons(lessonAccessService.freeLessonsFor(premium, lessonCount))
                 .hours(hours)
                 .currentLessonId(currentLesson != null ? currentLesson.getId() : null)
                 .currentLessonTitle(currentLesson != null ? currentLesson.getName() : null)

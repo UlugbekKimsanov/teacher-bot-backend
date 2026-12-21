@@ -7,7 +7,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import uz.sevenEdu.teacherBot.common.exception.NotFoundException;
 import uz.sevenEdu.teacherBot.common.service.FileStorageService;
-import uz.sevenEdu.teacherBot.course.repository.UserCourseRepository;
 import uz.sevenEdu.teacherBot.lesson.dto.*;
 import uz.sevenEdu.teacherBot.lesson.entity.Exercise;
 import uz.sevenEdu.teacherBot.lesson.entity.ExerciseBlank;
@@ -34,7 +33,6 @@ public class LessonServiceImpl implements LessonService {
     private final ExerciseBlankRepository exerciseBlankRepository;
     private final TeacherQuestionRepository teacherQuestionRepository;
     private final UserLessonRepository userLessonRepository;
-    private final UserCourseRepository userCourseRepository;
     private final AudiobookRepository audiobookRepository;
     private final FileStorageService fileStorageService;
     private final uz.sevenEdu.teacherBot.common.service.VideoLinkSigner videoLinkSigner;
@@ -43,57 +41,80 @@ public class LessonServiceImpl implements LessonService {
     private final uz.sevenEdu.teacherBot.chat.repository.CourseTeacherRepository courseTeacherRepository;
     private final uz.sevenEdu.teacherBot.user.repository.UserRepository userRepository;
     private final uz.sevenEdu.teacherBot.course.repository.CourseRepository courseRepository;
+    private final LessonAccessService lessonAccessService;
 
+    /**
+     * Darslar ro'yxati va qulflar ({@link LessonAccessService} qoidasi):
+     * premium kursda dastlabki N ta dars hammaga ochiq ({@code preview=true} — kurs akkauntda
+     * bo'lmasa), qolganlari kurs akkauntda bo'lgunicha {@code lockReason=PURCHASE}.
+     * Progressi saqlanadigan foydalanuvchi uchun ochiq darslar ketma-ket ochiladi
+     * (oldingisi tugatilmagan bo'lsa {@code lockReason=PREVIOUS}); mehmon/anonim progressi
+     * saqlanmaydi — ularga ketma-ketlik qo'llanmaydi.
+     */
     @Override
     public Flux<LessonDetailDto> getLessonsByCourse(Long courseId, Long userId) {
-        return lessonRepository.findByCourseIdOrderByOrderIndex(courseId)
-                .collectList()
-                .flatMapMany(lessons -> {
-                    if (userId == null) {
-                        // Not authenticated — first lesson unlocked, rest locked
-                        return Flux.fromIterable(lessons).map(l ->
-                                buildBasicDto(l, l.getOrderIndex() == 1, false, null));
-                    }
-                    return userCourseRepository.existsByUserIdAndCourseId(userId, courseId)
-                            .flatMapMany(enrolled -> userLessonRepository.findByUserId(userId)
-                                    .collectList()
-                                    .flatMapMany(userLessons -> Flux.fromIterable(lessons).map(lesson -> {
-                                        boolean isFirst = lesson.getOrderIndex() == 1;
-                                        // Find user progress for this lesson
-                                        UserLesson ul = userLessons.stream()
-                                                .filter(u -> u.getLessonId().equals(lesson.getId()))
-                                                .findFirst().orElse(null);
-                                        boolean completed = ul != null && Boolean.TRUE.equals(ul.getIsCompleted());
+        boolean tracked = userId != null && !uz.sevenEdu.teacherBot.common.util.GuestUtil.isGuest(userId);
+        Mono<List<UserLesson>> userLessonsMono = tracked
+                ? userLessonRepository.findByUserIdAndCourseId(userId, courseId).collectList()
+                : Mono.just(List.of());
+        return Mono.zip(
+                        lessonRepository.findByCourseIdOrderByOrderIndex(courseId).collectList(),
+                        lessonAccessService.courseAccess(userId, courseId),
+                        userLessonsMono)
+                .flatMapMany(t -> {
+                    List<Lesson> lessons = t.getT1();
+                    LessonAccessService.CourseAccess access = t.getT2();
+                    Map<Long, UserLesson> byLesson = new java.util.HashMap<>();
+                    for (UserLesson ul : t.getT3()) byLesson.put(ul.getLessonId(), ul);
+                    int free = lessonAccessService.freeLessons();
 
-                                        // Unlock logic: first lesson always open; others need purchase + prev completed
-                                        boolean unlocked;
-                                        if (isFirst) {
-                                            unlocked = true;
-                                        } else if (!enrolled) {
-                                            unlocked = false;
-                                        } else {
-                                            // Find previous lesson
-                                            Lesson prevLesson = lessons.stream()
-                                                    .filter(pl -> pl.getOrderIndex() == lesson.getOrderIndex() - 1)
-                                                    .findFirst().orElse(null);
-                                            if (prevLesson == null) {
-                                                unlocked = true;
-                                            } else {
-                                                unlocked = userLessons.stream()
-                                                        .anyMatch(u -> u.getLessonId().equals(prevLesson.getId())
-                                                                && Boolean.TRUE.equals(u.getIsCompleted()));
-                                            }
-                                        }
-                                        return buildBasicDto(lesson, unlocked, completed, ul);
-                                    })));
+                    List<LessonDetailDto> result = new ArrayList<>(lessons.size());
+                    for (int i = 0; i < lessons.size(); i++) {
+                        Lesson lesson = lessons.get(i);
+                        UserLesson ul = byLesson.get(lesson.getId());
+                        boolean completed = ul != null && Boolean.TRUE.equals(ul.getIsCompleted());
+                        String lockReason = null;
+                        boolean preview = false;
+                        if (!access.contentOpen(i + 1, free)) {
+                            lockReason = LessonAccessService.LOCK_PURCHASE;
+                        } else {
+                            preview = access.premium() && !access.owned();
+                            if (tracked && i > 0) {
+                                UserLesson prev = byLesson.get(lessons.get(i - 1).getId());
+                                if (prev == null || !Boolean.TRUE.equals(prev.getIsCompleted())) {
+                                    lockReason = LessonAccessService.LOCK_PREVIOUS;
+                                }
+                            }
+                        }
+                        LessonDetailDto dto = buildBasicDto(lesson, lockReason == null, completed, ul);
+                        dto.setLockReason(lockReason);
+                        dto.setPreview(preview);
+                        result.add(dto);
+                    }
+                    return Flux.fromIterable(result);
                 });
+    }
+
+    /** Dars kontentiga kirish yo'q bo'lsa 403 (topshiriqlar va savol uchun). */
+    private Mono<Void> requireLessonAccess(Long lessonId, Long userId) {
+        return lessonRepository.findById(lessonId)
+                .switchIfEmpty(Mono.error(new NotFoundException("Dars topilmadi")))
+                .flatMap(lesson -> lessonAccessService.requireContentAccess(userId, lesson));
     }
 
     @Override
     public Mono<LessonDetailDto> getLessonById(Long lessonId, Long userId) {
         return lessonRepository.findById(lessonId)
                 .switchIfEmpty(Mono.error(new NotFoundException("Dars topilmadi")))
-                .flatMap(lesson -> {
+                // Kontent (video havolasi, lug'at, test, mashq) faqat kirish huquqi borga beriladi
+                .flatMap(lesson -> lessonAccessService.gate(userId, null, lesson)
+                        .flatMap(gate -> gate.open()
+                                ? Mono.just(reactor.util.function.Tuples.of(lesson, gate))
+                                : Mono.error(new uz.sevenEdu.teacherBot.common.exception.ForbiddenException(
+                                        LessonAccessService.LOCKED_MESSAGE))))
+                .flatMap(lessonAndGate -> {
+                    Lesson lesson = lessonAndGate.getT1();
+                    boolean nextLocked = lessonAndGate.getT2().nextLocked();
                     Mono<UserLesson> ulMono = userId != null
                             ? userLessonRepository.findByUserIdAndLessonId(userId, lessonId)
                                 .defaultIfEmpty(UserLesson.builder().build())
@@ -121,15 +142,6 @@ public class LessonServiceImpl implements LessonService {
                             })
                             .defaultIfEmpty("");
 
-                    // youtubeId faqat haqli foydalanuvchiga beriladi: kursga yozilgan — har doim;
-                    // anonim/mehmon/yozilmagan — faqat kursning birinchi darsi uchun
-                    // (getLessonsByCourse'dagi lock mantiqi bilan izchil: orderIndex == 1).
-                    Mono<Boolean> enrolledMono = (userId == null
-                            || uz.sevenEdu.teacherBot.common.util.GuestUtil.isGuest(userId))
-                            ? Mono.just(false)
-                            : userCourseRepository.existsByUserIdAndCourseId(userId, lesson.getCourseId())
-                                    .defaultIfEmpty(false);
-
                     // Video fayl hajmlari (stat — bloklovchi, shuning uchun boundedElastic'da)
                     Mono<VideoFiles> videoFilesMono = Mono.fromCallable(() -> videoFiles(lesson))
                             .subscribeOn(Schedulers.boundedElastic())
@@ -142,18 +154,15 @@ public class LessonServiceImpl implements LessonService {
                             ulMono,
                             nextLessonIdMono,
                             audiobookRepository.findByLessonIdOrderByOrderIndex(lessonId).collectList(),
-                            teacherNameMono,
-                            enrolledMono
+                            teacherNameMono
                     ).zipWith(videoFilesMono).map(withFiles -> {
                         var tuple = withFiles.getT1();
                         VideoFiles files = withFiles.getT2();
                         Long nextId = tuple.getT5() == 0L ? null : tuple.getT5();
                         UserLesson ul = tuple.getT4();
                         boolean completed = ul.getIsCompleted() != null && ul.getIsCompleted();
-                        boolean enrolled = Boolean.TRUE.equals(tuple.getT8());
-                        boolean firstLesson = lesson.getOrderIndex() != null && lesson.getOrderIndex() == 1;
-                        // Haqli bo'lmaganga youtubeId berilmaydi; videoUrl xatti-harakati o'zgarmagan.
-                        String youtubeId = (enrolled || firstLesson) ? lesson.getYoutubeId() : null;
+                        // Kirish huquqi yuqorida tekshirildi — youtubeId ham, video havolasi ham beriladi.
+                        String youtubeId = lesson.getYoutubeId();
                         return LessonDetailDto.builder()
                             .id(lesson.getId())
                             .courseId(lesson.getCourseId())
@@ -173,6 +182,8 @@ public class LessonServiceImpl implements LessonService {
                             .testScore(ul.getTestScore())
                             .exerciseScore(ul.getExerciseScore())
                             .nextLessonId(completed ? nextId : null)
+                            // Keyingi dars kurs akkauntda bo'lmagani uchun yopiq (bepul darslar tugadi)
+                            .nextLessonLocked(completed && nextId != null && nextLocked)
                             .teacherName(tuple.getT7().isBlank() ? null : tuple.getT7())
                             .vocabulary(tuple.getT1().stream().map(v -> LessonDetailDto.VocabDto.builder()
                                     .id(v.getId()).phraseUz(v.getTranslationUz()).phraseEn(v.getTranslationTarget()).build()).toList())
@@ -193,7 +204,8 @@ public class LessonServiceImpl implements LessonService {
 
     @Override
     public Mono<SubmitResultDto> submitTest(Long lessonId, Long userId, TestSubmitRequest request) {
-        return questionRepository.findByLessonId(lessonId).collectList()
+        return requireLessonAccess(lessonId, userId)
+                .then(questionRepository.findByLessonId(lessonId).collectList())
                 .flatMap(questions -> {
                     int correct = 0;
                     List<SubmitResultDto.ItemResult> items = new java.util.ArrayList<>();
@@ -285,7 +297,8 @@ public class LessonServiceImpl implements LessonService {
 
     @Override
     public Mono<SubmitResultDto> submitExercise(Long lessonId, Long userId, ExerciseSubmitRequest request) {
-        return exerciseRepository.findByLessonIdOrderByOrderIndex(lessonId).collectList()
+        return requireLessonAccess(lessonId, userId)
+                .then(exerciseRepository.findByLessonIdOrderByOrderIndex(lessonId).collectList())
                 .flatMap(exercises -> exerciseBlankRepository
                         .findGroupedByExerciseIds(exercises.stream().map(Exercise::getId).toList())
                         .map(byEx -> gradeExercises(exercises, byEx, request)))
@@ -310,7 +323,8 @@ public class LessonServiceImpl implements LessonService {
 
     @Override
     public Mono<SubmitResultDto> submitVocab(Long lessonId, Long userId, VocabSubmitRequest request) {
-        return vocabularyRepository.findByLessonIdOrderByOrderIndex(lessonId).count()
+        return requireLessonAccess(lessonId, userId)
+                .then(vocabularyRepository.findByLessonIdOrderByOrderIndex(lessonId).count())
                 .flatMap(total -> {
                     int pct = total > 0 ? (int) Math.round(request.getScore() * 100.0 / total) : 0;
                     // Mehmon — natija hisoblanadi, lekin qayd etilmaydi
@@ -333,7 +347,7 @@ public class LessonServiceImpl implements LessonService {
     public Mono<Void> askTeacher(Long lessonId, Long userId, String question) {
         TeacherQuestion tq = TeacherQuestion.builder()
                 .userId(userId).lessonId(lessonId).question(question).createdAt(LocalDateTime.now()).build();
-        return teacherQuestionRepository.save(tq).then();
+        return requireLessonAccess(lessonId, userId).then(teacherQuestionRepository.save(tq)).then();
     }
 
     // ── Private helpers ──────────────────────────────────────────

@@ -22,18 +22,30 @@ public class LessonDetailDto {
     /** Tejamkor variant hajmi (bayt) yoki null. */
     private Long videoLowSize;
     /**
-     * YouTube unlisted video ID. Faqat haqli foydalanuvchiga qaytariladi:
-     * kursga yozilganlarga — har doim; qolganlarga — faqat birinchi dars uchun, aks holda null.
+     * YouTube unlisted video ID. Dars tafsiloti faqat kirish huquqi borga qaytariladi
+     * (premium kursda dastlabki bepul darslar yoki kurs akkauntda bo'lsa), aks holda 403.
      */
     private String youtubeId;
     private Integer orderIndex;
     private Integer durationSec;
     private boolean completed;
     private boolean locked;
+    /**
+     * Qulf sababi (faqat ro'yxatda): {@code PURCHASE} — kurs akkauntda bo'lishi kerak,
+     * {@code PREVIOUS} — avval oldingi darsni tugatish kerak; ochiq bo'lsa null.
+     */
+    private String lockReason;
+    /** Premium kursning bepul (sinov) darsi — kurs akkauntda bo'lmasa ham ochiq (faqat ro'yxatda). */
+    private boolean preview;
     private Integer vocabScore;
     private Integer testScore;
     private Integer exerciseScore;
     private Long nextLessonId;
+    /**
+     * Dars tugatilgan, keyingi dars bor, lekin u kurs akkauntda bo'lmagani uchun yopiq
+     * (premium kursning bepul darslari tugadi). Mijoz "Keyingi dars" o'rniga neytral xabar ko'rsatadi.
+     */
+    private boolean nextLessonLocked;
     private String teacherName; // kurs ustozi (video muallifi sifatida ko'rsatiladi)
     private List<VocabDto> vocabulary;
     private List<QuestionDto> questions;

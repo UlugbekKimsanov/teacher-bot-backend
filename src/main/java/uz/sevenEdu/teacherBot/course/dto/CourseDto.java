@@ -21,6 +21,11 @@ public class CourseDto {
     private BigDecimal progress;
     private int completedLessons;
     private int lessonCount;
+    /**
+     * Kurs akkauntda bo'lmasa ham ochiladigan dastlabki darslar soni:
+     * premium kursda min(app.course.free-lessons, lessonCount), bepul kursda — lessonCount.
+     */
+    private int freeLessons;
     private int hours;
     private Long currentLessonId;
     private String currentLessonTitle;

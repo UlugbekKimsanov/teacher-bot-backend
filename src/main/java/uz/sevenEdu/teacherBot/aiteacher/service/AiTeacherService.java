@@ -20,14 +20,13 @@ import uz.sevenEdu.teacherBot.common.util.GuestUtil;
 import uz.sevenEdu.teacherBot.course.entity.Course;
 import uz.sevenEdu.teacherBot.course.repository.CourseRepository;
 import uz.sevenEdu.teacherBot.course.repository.LanguageRepository;
-import uz.sevenEdu.teacherBot.course.repository.UserCourseRepository;
+import uz.sevenEdu.teacherBot.lesson.service.LessonAccessService;
 import uz.sevenEdu.teacherBot.lesson.entity.Lesson;
 import uz.sevenEdu.teacherBot.lesson.entity.Vocabulary;
 import uz.sevenEdu.teacherBot.lesson.repository.LessonRepository;
 import uz.sevenEdu.teacherBot.lesson.repository.VocabularyRepository;
 import uz.sevenEdu.teacherBot.subject.repository.SubjectRepository;
 import uz.sevenEdu.teacherBot.user.entity.BaseUser;
-import uz.sevenEdu.teacherBot.user.enums.UserRole;
 import uz.sevenEdu.teacherBot.user.repository.UserRepository;
 
 import java.time.LocalDate;
@@ -70,7 +69,7 @@ public class AiTeacherService {
     private final LanguageRepository languageRepository;
     private final SubjectRepository subjectRepository;
     private final VocabularyRepository vocabularyRepository;
-    private final UserCourseRepository userCourseRepository;
+    private final LessonAccessService lessonAccessService;
     private final int dailyLimit;
 
     /** Dars konteksti (system instruction) keshi — har savolda bazadan qayta yig'ilmaydi. */
@@ -97,7 +96,7 @@ public class AiTeacherService {
                             LanguageRepository languageRepository,
                             SubjectRepository subjectRepository,
                             VocabularyRepository vocabularyRepository,
-                            UserCourseRepository userCourseRepository,
+                            LessonAccessService lessonAccessService,
                             @Value("${app.ai-teacher.daily-limit:100}") int dailyLimit) {
         this.messageRepository = messageRepository;
         this.geminiClient = geminiClient;
@@ -107,7 +106,7 @@ public class AiTeacherService {
         this.languageRepository = languageRepository;
         this.subjectRepository = subjectRepository;
         this.vocabularyRepository = vocabularyRepository;
-        this.userCourseRepository = userCourseRepository;
+        this.lessonAccessService = lessonAccessService;
         this.dailyLimit = Math.max(0, dailyLimit);
     }
 
@@ -234,20 +233,12 @@ public class AiTeacherService {
     }
 
     /**
-     * Dars ochiqligi (LessonServiceImpl bilan izchil): kursning birinchi darsi hammaga ochiq,
-     * qolganlari — kursga yozilgan o'quvchiga. Ustoz/admin cheklanmaydi.
+     * Dars ochiqligi — dars kontenti bilan bir xil qoida ({@link LessonAccessService}):
+     * premium kursning dastlabki bepul darslari hammaga, qolganlari kurs akkauntda bo'lsa.
+     * Ustoz/admin cheklanmaydi.
      */
     private Mono<Void> checkAccess(BaseUser user, Lesson lesson) {
-        UserRole role = user.getRole();
-        if (role == UserRole.TEACHER || role == UserRole.ADMIN || role == UserRole.HEAD_ADMIN) {
-            return Mono.empty();
-        }
-        if (lesson.getOrderIndex() != null && lesson.getOrderIndex() == 1) return Mono.empty();
-        return userCourseRepository.existsByUserIdAndCourseId(user.getId(), lesson.getCourseId())
-                .defaultIfEmpty(false)
-                .flatMap(enrolled -> enrolled
-                        ? Mono.<Void>empty()
-                        : Mono.<Void>error(new ForbiddenException("Bu dars sizga hali ochilmagan")));
+        return lessonAccessService.requireContentAccess(user.getId(), user.getRole(), lesson);
     }
 
     /** Oxirgi {@link #CONTEXT_PAIRS} ta savol-javob — eskidan yangiga, user/model navbatma-navbat. */

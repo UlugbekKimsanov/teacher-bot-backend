@@ -115,6 +115,10 @@ app:
     # Proxy (Cloudflare Worker) — server Gemini bloklangan hududda bo'lgani uchun.
     gemini-base-url: ${GEMINI_BASE_URL:}
     gemini-proxy-secret: ${GEMINI_PROXY_SECRET:}
+  # Premium kursda kurs sotib olinmasa ham ochiq bo'ladigan dastlabki darslar soni
+  # (dars kontenti, topshiriqlar va AI ustoz uchun yagona qoida — LessonAccessService).
+  course:
+    free-lessons: ${COURSE_FREE_LESSONS:3}
   # Har kuni 09:00 (Toshkent) barcha o'quvchilarga "ilovaga kiring" push eslatmasi
   # (DailyTestReminderScheduler). O'chirish: enabled: false
   daily-reminder:
