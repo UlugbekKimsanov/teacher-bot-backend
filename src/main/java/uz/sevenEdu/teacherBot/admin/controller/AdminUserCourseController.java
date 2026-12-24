@@ -3,6 +3,7 @@ package uz.sevenEdu.teacherBot.admin.controller;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,6 +30,7 @@ import uz.sevenEdu.teacherBot.user.repository.UserRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,6 +53,24 @@ public class AdminUserCourseController {
     private final CourseRepository courseRepository;
     private final UserCourseRepository userCourseRepository;
     private final CourseGiftBookRepository courseGiftBookRepository;
+    private final DatabaseClient databaseClient;
+
+    /**
+     * Har bir foydalanuvchidagi premium kurslar soni (Foydalanuvchilar jadvali ustuni uchun).
+     * Javob data: { "userId": soni } — premium kursi yo'qlar ro'yxatda bo'lmaydi.
+     * Bo'sh is_premium premium hisoblanadi (LessonAccessService bilan bir xil).
+     */
+    @GetMapping("/users/premium-course-counts")
+    public Mono<ApiResponse<Map<Long, Long>>> premiumCourseCounts(Authentication auth) {
+        return requireAdmin(auth).then(Mono.defer(() -> databaseClient.sql(
+                        "SELECT uc.user_id, COUNT(*) AS cnt FROM user_courses uc "
+                                + "JOIN courses c ON c.id = uc.course_id "
+                                + "WHERE c.is_premium IS DISTINCT FROM FALSE GROUP BY uc.user_id")
+                .map((row, meta) -> Map.entry(row.get("user_id", Long.class), row.get("cnt", Long.class)))
+                .all()
+                .collect(HashMap<Long, Long>::new, (m, e) -> m.put(e.getKey(), e.getValue()))
+                .map(m -> ApiResponse.ok((Map<Long, Long>) m))));
+    }
 
     /** Foydalanuvchi akkauntidagi kurslar (oxirgi qo'shilgani birinchi). */
     @GetMapping("/users/{userId}/courses")
