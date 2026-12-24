@@ -22,4 +22,17 @@ public interface UserBookRepository extends ReactiveCrudRepository<UserBook, Lon
     @Modifying
     @Query("UPDATE user_books SET read_page = :readPage, total_pages = :totalPages WHERE user_id = :userId AND book_id = :bookId")
     Mono<Void> updateProgress(Long userId, Long bookId, int readPage, int totalPages);
+
+    /**
+     * Admin kitobni foydalanuvchiga beradi. Yozuv bo'lmasa yaratiladi ('admin'); bor bo'lsa
+     * kutubxonaga qaytariladi, to'lov usuli bo'sh yoki 'free' bo'lsa 'admin' qilinadi
+     * (pullik kitob uchun 'free' yozuvi egalik hisoblanmaydi — BooksService.addToLibrary).
+     */
+    @Modifying
+    @Query("INSERT INTO user_books (user_id, book_id, payment_method, is_active, purchased_at) "
+            + "VALUES (:userId, :bookId, 'admin', TRUE, NOW()) "
+            + "ON CONFLICT (user_id, book_id) DO UPDATE SET is_active = TRUE, "
+            + "payment_method = CASE WHEN user_books.payment_method IS NULL OR user_books.payment_method = 'free' "
+            + "THEN 'admin' ELSE user_books.payment_method END")
+    Mono<Integer> adminGrant(Long userId, Long bookId);
 }
